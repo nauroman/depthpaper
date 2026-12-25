@@ -38,8 +38,8 @@ pub fn ask() -> windows::core::Result<Option<Answer>> {
          минуты или дольше.",
     ));
     let camera = HSTRING::from(say(
-        "Follow my head with the camera\nThe picture is analysed on this PC and forgotten at once. It is never saved or sent.",
-        "Следить за головой через камеру\nИзображение анализируется на этом компьютере и сразу забывается. Оно не сохраняется и никуда не отправляется.",
+        "Follow my head with the camera\nThe picture is analysed on this PC and forgotten at once. It is never saved or sent. Windows will ask for your permission too.",
+        "Следить за головой через камеру\nИзображение анализируется на этом компьютере и сразу забывается. Оно не сохраняется и никуда не отправляется. Windows тоже спросит разрешение.",
     ));
     let mouse = HSTRING::from(say(
         "Follow the mouse pointer\nThe camera stays off.",
