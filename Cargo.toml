@@ -1,0 +1,80 @@
+[package]
+name = "depthpaper"
+version = "1.0.0"
+edition = "2024"
+description = "Gives your Windows wallpaper real depth: move your head and look around the things in the photo"
+license = "MIT"
+repository = "https://github.com/nauroman/depthpaper"
+homepage = "https://nauroman.github.io/depthpaper/"
+publish = false
+default-run = "depthpaper-engine"
+
+# What the user starts: no console, looks after the engine and starts it again.
+[[bin]]
+name = "DepthPaper"
+path = "src/bin/launcher.rs"
+
+# The wallpaper itself, and the command line for development.
+[[bin]]
+name = "depthpaper-engine"
+path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[dependencies]
+anyhow = "1.0.105"
+bytemuck = "1.25.2"
+half = "2.7.1"
+image = "0.25.10"
+ndarray = "0.17.2"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "ndarray", "half"] }
+pollster = "1.0.3"
+rayon = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+wgpu = "31.0.1"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101.0"
+features = [
+    "ApplicationModel",
+    "Foundation",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_Recovery",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+debug = "line-tables-only"
+incremental = true
+codegen-units = 16
