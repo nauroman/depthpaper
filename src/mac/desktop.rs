@@ -120,21 +120,25 @@ fn display_id(s: &NSScreen) -> Option<u32> {
     Some(id.downcast_ref::<NSNumber>()?.unsignedIntValue())
 }
 
+/// The monitor at `rect` without the menu bar and the Dock.
+fn free_part(s: &NSScreen, rect: &RECT) -> RECT {
+    // Cocoa counts from the bottom, everything else here from the top.
+    let (all, free) = (s.frame(), s.visibleFrame());
+    let top = rect.top as f64 + (all.origin.y + all.size.height) - (free.origin.y + free.size.height);
+    let left = rect.left as f64 + free.origin.x - all.origin.x;
+    CGRect { origin: CGPoint { x: left, y: top }, size: free.size }.into()
+}
+
 /// All monitors, primary first, then left to right.
 pub fn monitors() -> Vec<Monitor> {
     let mut v: Vec<Monitor> = run_on_main(|mtm| {
         let monitor = |s: &NSScreen| -> Option<Monitor> {
             let id = display_id(s)?;
             let rect = RECT::from(CGDisplayBounds(id));
-            // Cocoa counts from the bottom, everything else here from the top.
-            let (all, free) = (s.frame(), s.visibleFrame());
-            let top = rect.top as f64 + (all.origin.y + all.size.height) - (free.origin.y + free.size.height);
-            let left = rect.left as f64 + free.origin.x - all.origin.x;
-            let work = CGRect { origin: CGPoint { x: left, y: top }, size: free.size }.into();
             let mm = CGDisplayScreenSize(id);
             Some(Monitor {
                 rect,
-                work,
+                work: free_part(s, &rect),
                 primary: rect.left == 0 && rect.top == 0,
                 mm: [mm.width as f32, mm.height as f32],
                 scale: s.backingScaleFactor() as f32,
@@ -191,9 +195,13 @@ pub fn wallpaper(m: &Monitor) -> Option<PathBuf> {
         let url = NSWorkspace::sharedWorkspace().desktopImageURLForScreen(&screen)?;
         Some(PathBuf::from(url.path()?.to_string()))
     });
-    // It may also name a folder, or a description of a wallpaper that is drawn by a program.
-    own.filter(|p| photo::readable(p))
-        .or_else(|| Some(PathBuf::from("/System/Library/CoreServices/DefaultDesktop.heic")).filter(|p| photo::readable(p)))
+    // One of the wallpapers macOS brings along may be a film or drawn by a program; then its
+    // standard picture stands in. The user's own picture is never replaced by another one.
+    let from_macos = own.as_ref().is_none_or(|p| p.starts_with("/System") || p.starts_with("/Library"));
+    own.filter(|p| photo::readable(p)).or_else(|| {
+        let standard = PathBuf::from("/System/Library/CoreServices/DefaultDesktop.heic");
+        (from_macos && photo::readable(&standard)).then_some(standard)
+    })
 }
 
 pub fn cursor() -> (i32, i32) {
@@ -395,6 +403,20 @@ pub fn start_copy(why: &str, failures: u32) -> Result<()> {
     if DONE.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
+    // A new version that waits for a quiet moment takes this one: Sparkle ends this copy and
+    // opens the new version.
+    if crate::updater::install_now() {
+        std::thread::sleep(Duration::from_secs(15));
+        return Ok(());
+    }
+    let started = open_copy(why, failures);
+    if started.is_err() {
+        DONE.store(false, Ordering::Relaxed);
+    }
+    started
+}
+
+fn open_copy(why: &str, failures: u32) -> Result<()> {
     let args = std::env::args_os().skip(1);
     let (why, failures) = (format!("{RELAUNCHED}={why}"), format!("{FAILURES}={failures}"));
     match place::bundle() {
@@ -411,16 +433,24 @@ pub fn start_copy(why: &str, failures: u32) -> Result<()> {
     Ok(())
 }
 
+static TAKES_LONGER: AtomicBool = AtomicBool::new(false);
+
+/// Calls off `end_within`: everything has ended, and only the pause before the next start is left.
+pub fn no_hurry() {
+    TAKES_LONGER.store(true, Ordering::Relaxed);
+}
+
 /// Ends the process after a while, whatever its threads are waiting for: a thread that draws on
 /// a monitor that has gone may wait forever.
 pub fn end_within(limit: Duration, restart: bool) {
     std::thread::spawn(move || {
         std::thread::sleep(limit);
+        if TAKES_LONGER.load(Ordering::Relaxed) {
+            return;
+        }
         eprintln!("{} not finished in time, ending anyway", time());
-        if restart {
-            if let Err(e) = start_copy("the desktop changed", 0) {
-                eprintln!("{e:#}");
-            }
+        if restart && let Err(e) = start_copy("the desktop changed", 0) {
+            eprintln!("{e:#}");
         }
         crate::menu::leave(0);
     });
@@ -464,16 +494,20 @@ fn screens_off() -> bool {
 /// True when nobody can see the wallpaper on this monitor because of other windows.
 pub fn covered(m: &Monitor) -> bool {
     let view = VIEWS.lock().unwrap().iter().find(|v| v.0 == m.rect).map(|v| v.1);
-    let out_of_sight = view.is_some_and(|v| {
-        run_on_main(move |mtm| {
+    let (id, rect) = (m.id, m.rect);
+    let (out_of_sight, work) = run_on_main(move |mtm| {
+        // macOS knows best, for example when a program has the whole screen.
+        let out_of_sight = view.is_some_and(|v| {
             let w = v.window(mtm);
-            // macOS knows best, for example when a program has the whole screen.
             w.isVisible() && !w.occlusionState().contains(NSWindowOcclusionState::Visible)
-        })
+        });
+        // The Dock may have come, gone or moved since the start.
+        let screen = NSScreen::screens(mtm).iter().find(|s| display_id(s) == Some(id));
+        (out_of_sight, screen.map(|s| free_part(&s, &rect)))
     });
     // The menu bar and the Dock let the wallpaper shine through, so for macOS it stays visible
     // behind a window that fills everything between them.
-    out_of_sight || filled(&m.work)
+    out_of_sight || filled(&work.unwrap_or(m.work))
 }
 
 fn filled(area: &RECT) -> bool {

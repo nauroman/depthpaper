@@ -234,11 +234,9 @@ impl Camera {
             output.setSampleBufferDelegate_queue(Some(ProtocolObject::from_ref(&*pictures)), Some(&queue));
             ensure!(session.canAddOutput(&output), "{name} delivers no pictures to programs");
             session.addOutput(&output);
-            if let Some(c) = output.connectionWithMediaType(video()) {
-                if c.isVideoMirroringSupported() {
-                    c.setAutomaticallyAdjustsVideoMirroring(false);
-                    c.setVideoMirrored(false);
-                }
+            if let Some(c) = output.connectionWithMediaType(video()).filter(|c| c.isVideoMirroringSupported()) {
+                c.setAutomaticallyAdjustsVideoMirroring(false);
+                c.setVideoMirrored(false);
             }
 
             let formats = device.formats();

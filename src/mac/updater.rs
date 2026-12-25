@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 use block2::{Block, RcBlock};
-use dispatch2::MainThreadBound;
+use dispatch2::{MainThreadBound, run_on_main};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -55,12 +55,10 @@ define_class!(
                         // Any kind of input.
                         CGEventType(u32::MAX),
                     );
-                    if idle >= IDLE {
-                        if let Some(install) = this.ivars().install.take() {
-                            unsafe { timer.as_ref() }.invalidate();
-                            this.ivars().waiting.set(false);
-                            install.call(());
-                        }
+                    if idle >= IDLE && let Some(install) = this.ivars().install.take() {
+                        unsafe { timer.as_ref() }.invalidate();
+                        this.ivars().waiting.set(false);
+                        install.call(());
                     }
                 });
                 unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(60.0, true, &look) };
@@ -73,17 +71,15 @@ define_class!(
 struct Sparkle {
     controller: Retained<AnyObject>,
     /// Sparkle does not keep it alive.
-    _updates: Retained<Updates>,
+    updates: Retained<Updates>,
 }
 
 static SPARKLE: OnceLock<MainThreadBound<Sparkle>> = OnceLock::new();
 
 /// Looks for updates from now on, if this build has them.
 pub fn start(mtm: MainThreadMarker) {
-    if SPARKLE.get().is_none() {
-        if let Some(s) = open(mtm) {
-            let _ = SPARKLE.set(MainThreadBound::new(s, mtm));
-        }
+    if SPARKLE.get().is_none() && let Some(s) = open(mtm) {
+        let _ = SPARKLE.set(MainThreadBound::new(s, mtm));
     }
 }
 
@@ -107,8 +103,21 @@ fn open(mtm: MainThreadMarker) -> Option<Sparkle> {
             updaterDelegate: &*updates,
             userDriverDelegate: Option::<&AnyObject>::None
         ];
-        Some(Sparkle { controller: controller?, _updates: updates })
+        Some(Sparkle { controller: controller?, updates })
     }
+}
+
+/// Installs an update that is ready and only waits for the user to be away. Returns whether there
+/// is one. Without this, a copy that starts itself again would leave the update behind.
+pub fn install_now() -> bool {
+    run_on_main(|mtm| {
+        let Some(s) = SPARKLE.get().map(|s| s.get(mtm)) else { return false };
+        let install = s.updates.ivars().install.take();
+        if let Some(i) = &install {
+            i.call(());
+        }
+        install.is_some()
+    })
 }
 
 /// This build updates itself, and the menu offers it.

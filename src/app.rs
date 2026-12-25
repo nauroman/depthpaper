@@ -391,7 +391,12 @@ impl Screen {
     /// Waits until the display can take the next frame. `None`: nothing to draw into.
     fn next_frame(&self) -> Result<Option<wgpu::SurfaceTexture>> {
         use wgpu::CurrentSurfaceTexture as T;
-        match self.surface.get_current_texture() {
+        // Looking for the window leaves Objective-C objects behind, every frame.
+        #[cfg(target_os = "macos")]
+        let texture = objc2::rc::autoreleasepool(|_| self.surface.get_current_texture());
+        #[cfg(not(target_os = "macos"))]
+        let texture = self.surface.get_current_texture();
+        match texture {
             T::Success(f) | T::Suboptimal(f) => Ok(Some(f)),
             T::Timeout | T::Occluded => Ok(None),
             T::Outdated => {
@@ -669,14 +674,22 @@ pub fn run(o: RunOptions) -> Result<()> {
     });
     desktop::set_mouse_mode(by_mouse);
     let tracker = {
-        let (s, set) = (shared.clone(), set.clone());
+        let (s, seen, set) = (shared.clone(), shared.clone(), set.clone());
         std::thread::Builder::new().name("tracking".into()).spawn(move || {
             if let Err(e) = track(s, set) {
                 eprintln!("tracking stopped: {e:#}");
-                desktop::notify(say(
-                    "Following your head has stopped. The picture follows the mouse. Open DepthPaper again to repair it.",
-                    "Слежение за головой остановилось, картинка следует за мышью. Чтобы исправить это, откройте DepthPaper заново.",
-                ));
+                seen.camera_on.store(false, Ordering::Relaxed);
+                desktop::notify(if cfg!(target_os = "macos") {
+                    say(
+                        "Following your head has stopped. The picture follows the mouse. To repair it, quit DepthPaper and open it again.",
+                        "Слежение за головой остановилось, картинка следует за мышью. Чтобы исправить это, выйдите из DepthPaper и откройте его снова.",
+                    )
+                } else {
+                    say(
+                        "Following your head has stopped. The picture follows the mouse. Open DepthPaper again to repair it.",
+                        "Слежение за головой остановилось, картинка следует за мышью. Чтобы исправить это, откройте DepthPaper заново.",
+                    )
+                });
             }
         })?
     };

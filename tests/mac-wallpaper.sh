@@ -3,7 +3,8 @@
 # networks and draws it for some seconds with a moving viewpoint. Leaves pictures and the log in
 # the folder $1. Only for the disposable machines of GitHub: it changes the settings.
 set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+# The bash of macOS does not stop at a failed [[ ]]: each one needs its own "|| exit 1".
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || exit 1
 engine=/Applications/DepthPaper.app/Contents/MacOS/DepthPaper
 support="$HOME/Library/Application Support/DepthPaper"
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,4 +36,4 @@ wait $!
 cat "$out/run.txt"
 # At least ten pictures a second, even on a machine without a real graphics card.
 grep -Eq '^monitor 1: frames drawn: [0-9]{3,},' "$out/run.txt"
-! grep -qi 'panicked' "$out/run.txt"
+if grep -qi 'panicked' "$out/run.txt"; then exit 1; fi

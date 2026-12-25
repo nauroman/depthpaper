@@ -2,7 +2,8 @@
 # Installs the package $1 twice on a clean Mac and removes it again. Only for the disposable
 # machines of GitHub, because it installs and removes software.
 set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+# The bash of macOS does not stop at a failed [[ ]]: each one needs its own "|| exit 1".
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || exit 1
 app=/Applications/DepthPaper.app
 engine=$app/Contents/MacOS/DepthPaper
 support="$HOME/Library/Application Support/DepthPaper"
@@ -25,9 +26,9 @@ pkgutil --expand "$1" "$stage/expanded"
 test "$(xmllint --xpath 'count(//relocate/bundle)' "$stage/expanded/DepthPaperApp.pkg/PackageInfo")" = 0
 if [[ ${MAC_EXPECT_SIGNED:-} == 1 ]]; then
   # Release packages carry a Developer ID Installer signature and a stapled notarization ticket.
-  [[ $(pkgutil --check-signature "$1") == *'Developer ID Installer: '*'(B7UFH23G3L)'* ]]
+  [[ $(pkgutil --check-signature "$1") == *'Developer ID Installer: '*'(B7UFH23G3L)'* ]] || exit 1
   xcrun stapler validate "$1"
-  [[ $(spctl --assess --type install -vv "$1" 2>&1) == *'source=Notarized Developer ID'* ]]
+  [[ $(spctl --assess --type install -vv "$1" 2>&1) == *'source=Notarized Developer ID'* ]] || exit 1
 fi
 test ! -e "$app"
 console_uid=$(/usr/bin/stat -f '%u' /dev/console)
@@ -44,12 +45,12 @@ for cycle in 1 2; do
   test ! -e "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
   for f in LICENSE README Rust-crates ONNX-Runtime Sparkle; do test -s "$app/Contents/Resources/licenses/$f.txt"; done
   # Without the entitlement a hardened app never gets the camera, and macOS does not even ask.
-  [[ $(codesign -d --entitlements - --xml "$app" 2>/dev/null) == *com.apple.security.device.camera* ]]
+  [[ $(codesign -d --entitlements - --xml "$app" 2>/dev/null) == *com.apple.security.device.camera* ]] || exit 1
   feed=$(info SUFeedURL 2>/dev/null || true)
   if [[ ${MAC_EXPECT_SIGNED:-} == 1 ]]; then
     # The team requirement lets macOS keep the camera permission across updates.
     codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "B7UFH23G3L"' "$app"
-    [[ $(codesign -dv "$app" 2>&1) == *'(runtime)'* ]]
+    [[ $(codesign -dv "$app" 2>&1) == *'(runtime)'* ]] || exit 1
     # Release builds update themselves, only with updates and lists signed by the update key.
     test "$feed" = https://github.com/nauroman/depthpaper/releases/latest/download/appcast.xml
     for key in SUVerifyUpdateBeforeExtraction SURequireSignedFeed SUAutomaticallyUpdate; do

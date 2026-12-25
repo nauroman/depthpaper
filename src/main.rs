@@ -133,7 +133,12 @@ fn main() -> Result<()> {
         }
         Some("build" | "snapshot" | "bench" | "track") => {
             fetch::wait();
-            work(args)
+            let done = work(args);
+            if let Err(e) = &done {
+                eprintln!("Error: {e:?}");
+            }
+            // Not the usual way out, for the reason given there.
+            menu::leave(done.is_err() as i32)
         }
         _ => work(args),
     }

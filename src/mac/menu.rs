@@ -469,6 +469,7 @@ fn next(ran: Duration, failures: u32) -> Option<(Duration, u32)> {
 
 /// Starts the program again after a failure, as DepthPaper.exe does on Windows.
 fn try_again(ran: Duration) {
+    desktop::no_hurry();
     let failures = std::env::var(desktop::FAILURES).ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let Some((pause, n)) = next(ran, failures) else { return };
     std::thread::sleep(pause);

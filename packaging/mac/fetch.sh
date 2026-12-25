@@ -14,8 +14,9 @@ if [[ ! -d sparkle/Sparkle.framework ]]; then
   curl -fsSL --retry 3 -o sparkle.tar.xz \
     "https://github.com/sparkle-project/Sparkle/releases/download/$sparkle/Sparkle-$sparkle.tar.xz"
   echo "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  sparkle.tar.xz" | shasum -a 256 -c -
-  rm -rf sparkle && mkdir sparkle
-  tar -xJf sparkle.tar.xz -C sparkle
+  rm -rf sparkle unpacked && mkdir unpacked
+  tar -xJf sparkle.tar.xz -C unpacked
+  mv unpacked sparkle
   rm sparkle.tar.xz
 fi
 

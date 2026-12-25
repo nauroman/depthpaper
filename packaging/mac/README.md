@@ -41,3 +41,23 @@ Without `MAC_APP_IDENTITY` the app is signed ad hoc and never updates itself: th
 Raise `version` in `Cargo.toml`, commit, and push the tag `v` + version. The workflow builds, signs, installs the package on a clean Mac, draws a wallpaper there, scans the files and publishes the release. Installed copies find it within a day and install it when nobody has touched the Mac for five minutes.
 
 The apps read `releases/latest/download/appcast.xml`. So **every** release marked as latest must hold the Mac files; mark one without them as a pre-release.
+
+## How the Mac version differs
+
+Everything about the picture is shared with Windows: depth, hidden background, drawing, head tracking and motion. `src/mac/` holds the files that take the place of the Windows ones with the same names, and a few more:
+
+| File | On a Mac |
+|---|---|
+| `desktop.rs` | a window one level above the wallpaper and below the icons, on every Space; tells whether anybody can see it |
+| `menu.rs` | menu bar icon, messages, the main thread, start again after a failure |
+| `camera.rs` | camera through AVFoundation; the Mac's own camera first, an iPhone last, Center Stage off |
+| `photo.rs` | reads the wallpaper with ImageIO, HEIC included |
+| `fetch.rs` | downloads the neural networks at the first start, continues after an interruption, checks SHA-256 |
+| `updater.rs` | Sparkle |
+| `autostart.rs`, `welcome.rs`, `place.rs` | login item, first question, folders |
+
+- macOS wants windows and menus on the main thread, so the program itself runs on another one.
+- The depth network runs on the graphics chip through ONNX Runtime with WebGPU. Core ML cannot run it. Without WebGPU it falls back to the processor, which takes many minutes for a photo.
+- Networks and settings are in `~/Library/Application Support/DepthPaper`, prepared photos and `run.log` in `~/Library/Caches/DepthPaper`. They stay after the app is moved to the Trash.
+- Command line: `/Applications/DepthPaper.app/Contents/MacOS/DepthPaper run --demo`, `stop`, `track` and so on, as on Windows. Started from Terminal, macOS asks for the camera in the name of Terminal.
+- From the project: `bash packaging/mac/fetch.sh`, then `cargo run --release -- run`.
