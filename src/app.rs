@@ -1480,9 +1480,10 @@ mod tests {
         let s = |s: u64| start + Duration::from_secs(s);
         let mut w = Watch::new(vec![one, two], start);
         assert_eq!(w.look(vec![one, two], s(2)), Screens::Same);
-        // Both off: Windows shows one small monitor, for hours if need be.
-        assert_eq!(w.look(vec![at(0, 1024, 768)], s(4)), Screens::Away);
-        assert_eq!(w.look(vec![at(0, 1024, 768)], s(9000)), Screens::Away);
+        // Both off: Windows shows one small monitor, a Mac none, for hours if need be.
+        let off = if cfg!(target_os = "macos") { vec![] } else { vec![at(0, 1024, 768)] };
+        assert_eq!(w.look(off.clone(), s(4)), Screens::Away);
+        assert_eq!(w.look(off, s(9000)), Screens::Away);
         // They come back one after the other.
         assert_eq!(w.look(vec![one], s(9001)), Screens::Away);
         assert_eq!(w.look(vec![one, two], s(9002)), Screens::Away);
