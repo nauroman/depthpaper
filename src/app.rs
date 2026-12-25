@@ -652,10 +652,12 @@ pub fn run(o: RunOptions) -> Result<()> {
     });
     desktop::set_mouse_mode(by_mouse);
     let tracker = {
-        let (s, set) = (shared.clone(), set.clone());
+        let (s, seen, set) = (shared.clone(), shared.clone(), set.clone());
         std::thread::Builder::new().name("tracking".into()).spawn(move || {
             if let Err(e) = track(s, set) {
                 eprintln!("tracking stopped: {e:#}");
+                seen.camera_on.store(false, Ordering::Relaxed);
+                *seen.camera_trouble.lock().unwrap() = Some(State::NoCamera);
                 desktop::notify(say(
                     "Following your head has stopped. The picture follows the mouse. Open DepthPaper again to repair it.",
                     "Слежение за головой остановилось, картинка следует за мышью. Чтобы исправить это, откройте DepthPaper заново.",
