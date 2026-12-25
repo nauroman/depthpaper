@@ -29,7 +29,7 @@ pub const SCENE_VERSION: u32 = 7;
 /// Nearness jump that counts as an object edge.
 const EDGE: f32 = 0.045;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BuildOptions {
     pub screen_w: usize,
     pub screen_h: usize,
@@ -54,13 +54,18 @@ pub enum Painter {
 
 impl BuildOptions {
     pub fn for_screen(w: usize, h: usize) -> Self {
+        Self::for_screens(w, h, w)
+    }
+
+    /// Several screens that show one scene together; `one`: width of a single one.
+    pub fn for_screens(w: usize, h: usize, one: usize) -> Self {
         let m = |v: f32| (v / 8.0).round() as usize * 8;
         Self {
             screen_w: w,
             screen_h: h,
-            margin_x: m(w as f32 * 0.067),
-            margin_y: m(w as f32 * 0.05),
-            reach: m(w as f32 * 0.07),
+            margin_x: m(one as f32 * 0.067),
+            margin_y: m(one as f32 * 0.05),
+            reach: m(one as f32 * 0.07),
             painter: Painter::Lama,
         }
     }

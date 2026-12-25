@@ -14,7 +14,9 @@ use crate::bake::{self, Baked};
 use crate::camera::{self, Camera};
 use crate::desktop::{self, Command, Monitor, State, View};
 use crate::face::{FaceTracker, Locator};
-use crate::motion::{self, Clock, Motion, Sample, Tuning};
+use crate::load::{Meter, Strain};
+use crate::motion::{self, Clock, Following, Head, Motion, Sample, Tuning};
+use crate::options::{self, Taste};
 use crate::place;
 use crate::render::{self, Eye, Gpu, Look, Renderer};
 use crate::scene::BuildOptions;
@@ -44,6 +46,13 @@ pub struct Settings {
     pub camera_delay: f64,
     /// Relief strength; 1 = default.
     pub depth: f32,
+    /// How far the farthest things go along with the head: 0 = not at all, 1 = all the way,
+    /// as if they were infinitely far away.
+    pub shift: f32,
+    /// Monitors with the same photo are windows into one scene instead of showing it each.
+    pub one_scene: bool,
+    /// Pause while other programs keep the computer busy.
+    pub step_back: bool,
     /// Monitor with the camera: 1 = main monitor, then left to right.
     pub camera_monitor: usize,
     /// How far the monitors at the side are turned towards the viewer, in degrees.
@@ -52,7 +61,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { follow: Follow::Undecided, camera: String::new(), camera_fov: 78.0, camera_delay: 0.040, depth: 1.0, camera_monitor: 1, side_turn: 0.0 }
+        Self { follow: Follow::Undecided, camera: String::new(), camera_fov: 78.0, camera_delay: 0.040, depth: 1.0, shift: 0.2, one_scene: false, step_back: true, camera_monitor: 1, side_turn: 0.0 }
     }
 }
 
@@ -65,6 +74,11 @@ impl Settings {
             }),
             Err(_) => Self::default(),
         }
+    }
+
+    fn taste(&self) -> Taste {
+        let percent = |v: f32, most: u32| ((v * 100.0).round().max(0.0) as u32).min(most);
+        Taste { shift: percent(self.shift, 100), depth: percent(self.depth, options::MOST_DEPTH), one_scene: self.one_scene, step_back: self.step_back }
     }
 
     fn save(&self) {
@@ -99,15 +113,21 @@ pub struct RunOptions {
 struct Centre {
     first: Vec<Eye>,
     at: Option<Eye>,
+    /// Distance of the viewer and how fast it changes, very smooth.
+    away: (f32, f32),
 }
 
 impl Centre {
     fn new() -> Self {
-        Self { first: vec![], at: None }
+        Self { first: vec![], at: None, away: (0.0, 0.0) }
     }
 
     /// Returns the position relative to the centre, or `None` while still measuring it.
-    fn relative(&mut self, e: Eye, dt: f32) -> Option<Eye> {
+    ///
+    /// The camera sees the direction of the head very exactly, but its distance only by the size
+    /// of the face, which also changes when the head turns or the lids close. Direction times
+    /// distance is the position, so an unsteady distance would throw the picture about.
+    fn relative(&mut self, e: Eye, dt: f32, blink: bool) -> Option<Eye> {
         let Some(c) = &mut self.at else {
             self.first.push(e);
             if self.first.len() < 20 {
@@ -119,15 +139,27 @@ impl Centre {
                 v[v.len() / 2]
             };
             self.at = Some(Eye { x: median(|e| e.x), y: median(|e| e.y), z: median(|e| e.z) });
+            self.away = (median(|e| e.z), 0.0);
             self.first.clear();
             return None;
         };
+        let (z, speed) = self.away;
+        let slack = if blink { motion::BLINK[2] as f32 } else { 0.0 };
+        let off = z - e.z;
+        let off = off - off.clamp(-slack, slack);
+        // A critically damped spring of 1 Hz.
+        let (w, dt) = (std::f32::consts::TAU, dt.clamp(0.0, 0.1));
+        let (k, fade) = (speed + w * off, (-w * dt).exp());
+        let z = z - off + (off + k * dt) * fade;
+        self.away = (z, (speed - w * k * dt) * fade);
+        let e = Eye { x: e.x / e.z * z, y: e.y / e.z * z, z };
+
         // Follow a changed sitting position slowly enough not to be noticed.
-        let k = (dt / 90.0).clamp(0.0, 0.01);
+        let k = dt / 180.0;
         c.x += (e.x - c.x) * k;
         c.y += (e.y - c.y) * k;
         c.z += (e.z - c.z) * k;
-        Some(Eye { x: e.x - c.x, y: e.y - c.y, z: e.z })
+        Some(Eye { x: e.x - c.x, y: e.y - c.y, z })
     }
 }
 
@@ -136,7 +168,7 @@ const EXPOSURE: f64 = 0.010;
 
 /// Time from drawing a frame to its light, on the camera's clock, in seconds. Measured with
 /// `depthpaper-engine latency` on a 60 Hz display, so errors in the camera's time stamps are included.
-const LEAD: f64 = 0.024;
+pub const LEAD: f64 = 0.024;
 
 /// Where a monitor stands, seen from the one with the camera. Millimetres, x right, y down,
 /// z towards the viewer.
@@ -185,14 +217,80 @@ impl Seat {
     }
 }
 
+/// Which part of a scene a monitor shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pane {
+    /// Size of all monitors that share the scene, in millimetres and in pixels of this one.
+    scene_mm: [f32; 2],
+    scene_px: [f32; 2],
+    /// Centre of this monitor, seen from the centre of all.
+    place: [f32; 2],
+    /// Width of this monitor in pixels.
+    one: usize,
+}
+
+impl Pane {
+    /// The monitor has the scene for itself.
+    fn alone(m: &Monitor) -> Self {
+        Self { scene_mm: m.mm, scene_px: [m.w() as f32, m.h() as f32], place: [0.0; 2], one: m.w() as usize }
+    }
+
+    /// All monitors are windows into one scene.
+    fn together(all: &[(Monitor, Seat)]) -> Vec<Self> {
+        let edge = |i: usize, side: f32| all.iter().map(move |(m, s)| s.centre[i] + side * m.mm[i] / 2.0);
+        let low = [0, 1].map(|i| edge(i, -1.0).fold(f32::MAX, f32::min));
+        let high = [0, 1].map(|i| edge(i, 1.0).fold(f32::MIN, f32::max));
+        // One prepared scene has to do for all, so all count with the pitch of the finest one.
+        let pitch = all.iter().map(|(m, _)| m.w() as f32 / m.mm[0]).fold(0.0, f32::max);
+        let one = all.iter().map(|(m, _)| m.mm[0] * pitch).fold(0.0, f32::max) as usize;
+        let scene_mm = [0, 1].map(|i| high[i] - low[i]);
+        all.iter()
+            .map(|(_, s)| Self {
+                scene_mm,
+                scene_px: scene_mm.map(|v| v * pitch),
+                place: [0, 1].map(|i| s.centre[i] - (low[i] + high[i]) / 2.0),
+                one,
+            })
+            .collect()
+    }
+
+    fn options(&self, photo: &std::path::Path) -> BuildOptions {
+        let [w, h] = self.scene_px;
+        if w as usize == self.one {
+            return BuildOptions::for_screen(self.one, h as usize);
+        }
+        shared_scene(photo, [w, h], self.one)
+    }
+}
+
+/// A scene for several monitors with `px` pixels altogether and `one` across a single one.
+/// It gets no more pixels than the photo has: they would only cost time and memory.
+pub fn shared_scene(photo: &std::path::Path, [w, h]: [f32; 2], one: usize) -> BuildOptions {
+    let k = image::image_dimensions(photo).map_or(1.0, |(pw, ph)| (pw as f32 / w).min(ph as f32 / h).min(1.0));
+    let round = |v: f32| (v * k / 8.0).round().max(1.0) as usize * 8;
+    BuildOptions::for_screens(round(w), round(h), round(one as f32))
+}
+
+/// A prepared scene on its way to a monitor. `turn` counts the orders: only the newest one
+/// for a monitor matters, the user may change their mind while a photo is being prepared.
+struct Delivery {
+    turn: u32,
+    pane: Pane,
+    scene: Result<Baked>,
+}
+
 /// State of one monitor.
 struct Side {
     monitor: Monitor,
     seat: Seat,
-    motion: Mutex<Motion>,
+    head: Mutex<Head>,
+    mouse: Mutex<Motion>,
     /// Windows cover the desktop here: nothing is drawn.
     hidden: AtomicBool,
     ready: AtomicBool,
+    /// The newest order for this monitor and the newest answered one, see `Delivery`.
+    ordered: AtomicU32,
+    answered: AtomicU32,
 }
 
 struct Shared {
@@ -201,6 +299,10 @@ struct Shared {
     clock: Instant,
     /// Nobody sees the desktop: camera and drawing are off.
     paused: AtomicBool,
+    /// Other programs keep the computer busy: the picture stands still and the camera is off.
+    stepped_back: AtomicBool,
+    /// Whether it may do so, see `Settings::step_back`.
+    step_back: AtomicBool,
     mouse: AtomicBool,
     /// Camera is open and delivers pictures.
     camera_on: AtomicBool,
@@ -211,8 +313,9 @@ struct Shared {
     quit: AtomicBool,
     /// The desktop shows a plain colour.
     no_picture: AtomicBool,
-    /// Relief strength, as bits of an f32.
+    /// Relief strength and shift (see `Settings`), as bits of an f32.
     depth: AtomicU32,
+    shift: AtomicU32,
     /// Measured positions with their times; kept only during timed test runs.
     log: Option<Mutex<Vec<Sample>>>,
 }
@@ -227,6 +330,8 @@ impl Shared {
             State::NoPicture
         } else if self.sides.iter().all(|s| !s.ready.load(Ordering::Relaxed)) {
             State::Preparing
+        } else if self.stepped_back.load(Ordering::Relaxed) {
+            State::SteppedBack
         } else if self.paused.load(Ordering::Relaxed) {
             State::Resting
         } else if self.mouse.load(Ordering::Relaxed) {
@@ -313,13 +418,13 @@ fn track(s: Arc<Shared>, set: Settings) -> Result<()> {
                 s.faces.fetch_add(1, Ordering::Relaxed);
                 let p = locator.locate(&e, w, h);
                 let dt = (arrived - last) as f32;
-                let rel = s.centre.lock().unwrap().relative(p, dt);
+                let rel = s.centre.lock().unwrap().relative(p, dt, e.blink);
                 if let Some(r) = rel {
                     for side in &s.sides {
-                        side.motion.lock().unwrap().measure_in(r, even, e.blink);
+                        side.head.lock().unwrap().measure([r.x, r.y], even, e.blink);
                     }
                     if let Some(log) = &s.log {
-                        log.lock().unwrap().push((taken, s.now(), r));
+                        log.lock().unwrap().push((taken, s.now(), Eye { z: p.z, ..r }));
                     }
                 }
             }
@@ -333,12 +438,42 @@ fn track(s: Arc<Shared>, set: Settings) -> Result<()> {
     Ok(())
 }
 
+/// Watches how busy other programs keep the computer. Has its own thread, because the first
+/// question to Windows takes a second.
+fn watch_load(s: Arc<Shared>) {
+    let mut meter = Meter::new();
+    let mut strain = Strain::default();
+    while !s.quit.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_secs(1));
+        let back = s.stepped_back.load(Ordering::Relaxed);
+        // Nothing to save while the desktop is covered anyway.
+        if !s.step_back.load(Ordering::Relaxed) || (s.paused.load(Ordering::Relaxed) && !back) {
+            strain = Strain::default();
+            s.stepped_back.store(false, Ordering::Relaxed);
+            continue;
+        }
+        let load = meter.look();
+        if strain.look(load, s.now()) != back {
+            let what = if strain.on { "the computer is busy, paused" } else { "the computer is calm again" };
+            eprintln!("{} {what}: other programs use {:.0} % of the processor, {:.0} % of the graphics card", desktop::time(), load.processor, load.graphics);
+            s.stepped_back.store(strain.on, Ordering::Relaxed);
+        }
+    }
+}
+
+/// How long the picture waits for the camera before it follows the mouse, in seconds.
+const PATIENCE: f32 = 4.0;
+
+/// Time to change between following the head and following the mouse, in seconds.
+const CHANGE: f32 = 1.2;
+
 /// Keeps the view inside what the scene can show; the limit is approached softly.
-fn limit(e: Eye, rest: f32, depth: f32) -> Eye {
+/// For the relief that follows the mouse; the window has `Look::inside`.
+fn limit(e: Eye, depth: f32) -> Eye {
     let reach = 230.0 / depth.max(0.1);
     let r = e.x.hypot(e.y);
     let k = if r > 1e-3 { reach * (r / reach).tanh() / r } else { 1.0 };
-    Eye { x: e.x * k, y: e.y * k, z: e.z.clamp(rest / 1.6, rest / 0.6) }
+    Eye { x: e.x * k, y: e.y * k, z: e.z }
 }
 
 struct Screen {
@@ -397,12 +532,18 @@ impl Screen {
 }
 
 /// Builds or loads the scene in the background.
-fn load(photo: PathBuf, o: BuildOptions, tx: mpsc::Sender<Result<Baked>>) {
+fn load(shared: &Arc<Shared>, i: usize, photo: PathBuf, pane: Pane, turn: u32, tx: mpsc::Sender<Delivery>) {
     // One after the other: monitors with the same photo then share one finished scene.
     static BUSY: Mutex<()> = Mutex::new(());
+    shared.sides[i].ordered.store(turn, Ordering::Relaxed);
+    let shared = shared.clone();
     std::thread::spawn(move || {
         let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = tx.send(bake::open(&photo, o, false, None));
+        if shared.sides[i].ordered.load(Ordering::Relaxed) != turn {
+            return;
+        }
+        let scene = bake::open(&photo, pane.options(&photo), false, None);
+        let _ = tx.send(Delivery { turn, pane, scene });
     });
 }
 
@@ -421,7 +562,7 @@ fn show(
     shared: &Shared,
     i: usize,
     view: View,
-    scenes: mpsc::Receiver<Result<Baked>>,
+    scenes: mpsc::Receiver<Delivery>,
     demo: bool,
     strict: bool,
 ) -> Result<Drawn> {
@@ -430,13 +571,24 @@ fn show(
     let mut out = Drawn::default();
     let mut screen: Option<Screen> = None;
     let mut renderer: Option<Renderer> = None;
-    let mut look = Look::new(m.mm);
-    let (far, near, usual) = (look.far, look.near, look.rest);
-    let mut shown: Option<(Eye, u32)> = None;
+    let mut pane = Pane::alone(m);
+    // How far the picture has changed from the relief (0) to the window (1).
+    let mut change = 0f32;
+    let mut before = Instant::now();
+    let mut waiting: Option<Instant> = None;
+    // After a pause the picture glides from where it stood to where it belongs.
+    let (mut asleep, mut glide): (bool, Option<(Eye, Instant)>) = (false, None);
+    let mut shown: Option<(Eye, f32, [u32; 2], f32)> = None;
 
     while !shared.quit.load(Ordering::Relaxed) {
-        match scenes.try_recv() {
-            Ok(Ok(baked)) => {
+        let delivery = scenes.try_recv();
+        if let Ok(d) = &delivery {
+            side.answered.store(d.turn, Ordering::Relaxed);
+        }
+        match delivery {
+            Ok(d) if d.turn != side.ordered.load(Ordering::Relaxed) => {}
+            Ok(Delivery { pane: p, scene: Ok(baked), .. }) => {
+                pane = p;
                 if screen.is_none() {
                     screen = Some(Screen::new(view)?);
                 }
@@ -446,7 +598,7 @@ fn show(
                 side.ready.store(true, Ordering::Relaxed);
                 eprintln!("monitor {}: scene ready after {:.1} s", i + 1, shared.now());
             }
-            Ok(Err(e)) => {
+            Ok(Delivery { scene: Err(e), .. }) => {
                 desktop::notify(say(
                     "DepthPaper could not prepare this wallpaper. Your normal wallpaper stays until you choose another picture.",
                     "Не удалось подготовить эти обои. Пока вы не выберете другую фотографию, останутся обычные обои.",
@@ -464,47 +616,75 @@ fn show(
         };
         if side.hidden.load(Ordering::Relaxed) {
             out.frames.break_here();
+            waiting = None;
+            asleep = true;
             std::thread::sleep(Duration::from_millis(100));
             continue;
         }
-
-        let by_mouse = shared.mouse.load(Ordering::Relaxed) || !shared.camera_on.load(Ordering::Relaxed);
-        let mut rest = usual;
-        if !by_mouse {
-            if let Some(c) = shared.centre.lock().unwrap().at {
-                rest = c.z.clamp(300.0, 1200.0);
-            }
+        if std::mem::take(&mut asleep) {
+            glide = shown.map(|s| (s.0, Instant::now()));
         }
-        let bits = shared.depth.load(Ordering::Relaxed);
-        let depth = f32::from_bits(bits);
-        look.far = far * depth;
-        look.near = near * depth;
-        if demo || by_mouse {
+        glide = glide.filter(|g| g.1.elapsed().as_secs_f32() < CHANGE);
+
+        // The camera needs a moment to open. Until then the picture waits instead of turning
+        // after the mouse, unless it is known that no camera will come.
+        if shared.camera_on.load(Ordering::Relaxed) {
+            waiting = None;
+        } else {
+            waiting.get_or_insert_with(Instant::now);
+        }
+        let by_mouse = shared.mouse.load(Ordering::Relaxed)
+            || waiting.is_some_and(|t| {
+                t.elapsed().as_secs_f32() > PATIENCE || shared.camera_trouble.lock().unwrap().is_some()
+            });
+        let goal = if by_mouse && !demo { 0.0 } else { 1.0 };
+        let step = if shown.is_some() { before.elapsed().as_secs_f32() / CHANGE } else { 1.0 };
+        before = Instant::now();
+        change += (goal - change).clamp(-step, step);
+        let part = change * change * (3.0 - 2.0 * change);
+
+        let rest = shared.centre.lock().unwrap().at.map_or(600.0, |c| c.z.clamp(300.0, 1200.0));
+        let bits = [&shared.depth, &shared.shift].map(|v| v.load(Ordering::Relaxed));
+        let [depth, shift] = bits.map(f32::from_bits);
+        let window = Look::window(m.mm, depth, shift).of(pane.scene_mm, pane.place);
+        let mut look = Look::relief(m.mm, depth).of(pane.scene_mm, pane.place).towards(window, part);
+        if demo {
             let now = shared.now();
-            let e = if demo {
-                let a = now * std::f64::consts::TAU / 5.0;
-                Eye { x: 110.0 * a.sin() as f32, y: 35.0 * (a * 2.0).sin() as f32, z: rest }
-            } else {
-                let (cx, cy) = desktop::cursor();
-                let (hw, hh) = (m.w() as f32 / 2.0, m.h() as f32 / 2.0);
-                let x = ((cx - m.rect.left) as f32 / hw - 1.0).clamp(-1.0, 1.0) * 130.0;
-                let y = ((cy - m.rect.top) as f32 / hh - 1.0).clamp(-1.0, 1.0) * 80.0;
-                Eye { x, y, z: rest }
-            };
-            side.motion.lock().unwrap().measure(e, now);
+            let a = now * std::f64::consts::TAU / 5.0;
+            side.head.lock().unwrap().measure([110.0 * a.sin() as f32, 35.0 * (a * 2.0).sin() as f32], now, false);
+        } else if by_mouse {
+            let (cx, cy) = desktop::cursor();
+            let (hw, hh) = (m.w() as f32 / 2.0, m.h() as f32 / 2.0);
+            let x = ((cx - m.rect.left) as f32 / hw - 1.0).clamp(-1.0, 1.0) * 130.0;
+            let y = ((cy - m.rect.top) as f32 / hh - 1.0).clamp(-1.0, 1.0) * 80.0;
+            side.mouse.lock().unwrap().measure(Eye { x, y, z: 600.0 }, shared.now());
         }
         // Eye position for a frame drawn right now: measured, and as this monitor sees it.
         let place = || {
             let now = shared.now();
-            let e = side.motion.lock().unwrap().at(now, Eye { x: 0.0, y: 0.0, z: rest });
-            let (local, from) = if by_mouse { (e, rest) } else { side.seat.view(e, rest) };
-            (now + LEAD, e, limit(local, from, depth), from)
+            let mouse = limit(side.mouse.lock().unwrap().at(now, Eye { x: 0.0, y: 0.0, z: 600.0 }), depth);
+            // The head counts as always equally far away. Its distance is measured too coarsely:
+            // it would stretch and shrink the picture all the time.
+            let [x, y] = side.head.lock().unwrap().at(now);
+            let e = Eye { x, y, z: rest };
+            let (local, from) = side.seat.view(e, rest);
+            let head = Look { rest: from, ..window }.inside(r.margin(), local);
+            let mix = |a: f32, b: f32| a + (b - a) * part;
+            let mut eye = Eye { x: mix(mouse.x, head.x), y: mix(mouse.y, head.y), z: mix(from, head.z) };
+            if let Some((stood, since)) = glide {
+                let k = (since.elapsed().as_secs_f32() / CHANGE).min(1.0);
+                let k = k * k * (3.0 - 2.0 * k);
+                eye = Eye { x: stood.x + (eye.x - stood.x) * k, y: stood.y + (eye.y - stood.y) * k, z: stood.z + (eye.z - stood.z) * k };
+            }
+            (now + LEAD, e, eye, from)
         };
 
         // A still head costs nothing: draw only what would look different.
-        if let Some((p, was)) = shown {
-            let (_, _, eye, _) = place();
-            if was == bits && (p.x - eye.x).abs() < 0.03 && (p.y - eye.y).abs() < 0.03 && (p.z - eye.z).abs() < 0.3 {
+        if let Some((p, lean, was, part_was)) = shown {
+            let (_, _, eye, from) = place();
+            // Only for a monitor turned to the viewer: there a step aside changes the distance too.
+            let closer = (lean - from / eye.z).abs() * look.far;
+            if was == bits && part_was == part && (p.x - eye.x).abs() < 0.02 && (p.y - eye.y).abs() < 0.02 && closer < 6.5e-5 {
                 out.frames.break_here();
                 std::thread::sleep(Duration::from_millis(4));
                 continue;
@@ -525,7 +705,7 @@ fn show(
         if shown.is_none() {
             desktop::show(view);
         }
-        shown = Some((eye, bits));
+        shown = Some((eye, from / eye.z, bits, part));
         out.frames.add();
     }
     Ok(out)
@@ -621,9 +801,12 @@ pub fn run(o: RunOptions) -> Result<()> {
         .map(|m| Side {
             monitor: *m,
             seat: Seat::new(&home, m, set.side_turn),
-            motion: Mutex::new(Motion::new(Tuning { lead: LEAD, ..Default::default() })),
+            head: Mutex::new(Head::new(LEAD, Following::default())),
+            mouse: Mutex::new(Motion::new(Tuning { lead: LEAD, ..Default::default() })),
             hidden: AtomicBool::new(false),
             ready: AtomicBool::new(false),
+            ordered: AtomicU32::new(0),
+            answered: AtomicU32::new(0),
         })
         .collect();
     for (i, s) in sides.iter().enumerate() {
@@ -640,6 +823,8 @@ pub fn run(o: RunOptions) -> Result<()> {
         clock: Instant::now(),
         // It may start while the computer is locked; the camera must not even blink then.
         paused: AtomicBool::new(!o.window && !o.demo && desktop::unseen().is_some()),
+        stepped_back: AtomicBool::new(false),
+        step_back: AtomicBool::new(set.step_back && !o.demo && !o.window),
         mouse: AtomicBool::new(by_mouse || o.demo),
         camera_on: AtomicBool::new(false),
         camera_trouble: Mutex::new(None),
@@ -648,9 +833,11 @@ pub fn run(o: RunOptions) -> Result<()> {
         quit: AtomicBool::new(false),
         no_picture: AtomicBool::new(photos.iter().all(Option::is_none)),
         depth: AtomicU32::new(set.depth.to_bits()),
+        shift: AtomicU32::new(set.shift.to_bits()),
         log: o.seconds.map(|_| Mutex::new(vec![])),
     });
     desktop::set_mouse_mode(by_mouse);
+    options::begin(set.taste(), Settings::default().taste(), monitors.len());
     let tracker = {
         let (s, seen, set) = (shared.clone(), shared.clone(), set.clone());
         std::thread::Builder::new().name("tracking".into()).spawn(move || {
@@ -666,13 +853,32 @@ pub fn run(o: RunOptions) -> Result<()> {
         })?
     };
 
-    let build: Vec<BuildOptions> =
-        monitors.iter().map(|m| BuildOptions::for_screen(m.w() as usize, m.h() as usize)).collect();
+    if !o.demo && !o.window {
+        let s = shared.clone();
+        std::thread::Builder::new().name("load".into()).spawn(move || watch_load(s))?;
+    }
+
+    // Which photo each monitor shows and which part of it. The mouse only turns the picture:
+    // there every monitor has it for itself.
+    let seats: Vec<(Monitor, Seat)> = shared.sides.iter().map(|s| (s.monitor, s.seat)).collect();
+    let plan = |photos: &[Option<PathBuf>], one: bool| -> Vec<Option<(PathBuf, Pane)>> {
+        let same = photos.len() > 1 && photos[0].is_some() && photos.iter().all(|p| *p == photos[0]);
+        let mouse = shared.mouse.load(Ordering::Relaxed) && !o.demo;
+        let panes = if same && one && !mouse {
+            Pane::together(&seats)
+        } else {
+            seats.iter().map(|(m, _)| Pane::alone(m)).collect()
+        };
+        photos.iter().cloned().zip(panes).map(|(p, f)| Some((p?, f))).collect()
+    };
+    let mut coming = photos.clone();
+    let mut ordered = plan(&photos, set.one_scene);
+    let mut turn = 1;
     let (mut senders, mut threads) = (vec![], vec![]);
     for (i, view) in host.views.iter().copied().enumerate() {
         let (tx, scenes) = mpsc::channel();
-        if let Some(p) = &photos[i] {
-            load(p.clone(), build[i], tx.clone());
+        if let Some((p, f)) = &ordered[i] {
+            load(&shared, i, p.clone(), *f, turn, tx.clone());
         }
         senders.push(tx);
         let (s, demo, strict) = (shared.clone(), o.demo, o.photo.is_some());
@@ -690,9 +896,11 @@ pub fn run(o: RunOptions) -> Result<()> {
     let mut watch = Watch::new(places(&all), started);
     let mut away = false;
     let mut unseen = None;
+    let mut covered = vec![false; monitors.len()];
     let mut gone: Option<Instant> = None;
     // Drawing happens in the threads; this one only looks after them.
     'main: loop {
+        let mut save = false;
         let mut next = host.commands.recv_timeout(Duration::from_millis(50)).ok();
         while let Some(c) = next {
             match c {
@@ -704,23 +912,47 @@ pub fn run(o: RunOptions) -> Result<()> {
                 Command::Deeper | Command::Flatter => {
                     let k = if c == Command::Deeper { 1.25 } else { 0.8 };
                     set.depth = (set.depth * k).clamp(0.4, 2.0);
-                    set.save();
-                    shared.depth.store(set.depth.to_bits(), Ordering::Relaxed);
+                    save = true;
+                    options::set_taste(set.taste());
+                }
+                // Many of them come while a slider is dragged.
+                Command::Taste(t) => {
+                    (set.shift, set.depth) = (t.shift as f32 / 100.0, t.depth as f32 / 100.0);
+                    (set.one_scene, set.step_back) = (t.one_scene, t.step_back);
+                    save = true;
                 }
                 Command::UseCamera(on) => {
                     shared.mouse.store(!on, Ordering::Relaxed);
                     desktop::set_mouse_mode(!on);
                     set.follow = if on { Follow::Camera } else { Follow::Mouse };
-                    set.save();
+                    save = true;
                 }
                 Command::Reattach => relaunch = true,
             }
             next = host.commands.try_recv().ok();
         }
+        if save {
+            set.save();
+            shared.depth.store(set.depth.to_bits(), Ordering::Relaxed);
+            shared.shift.store(set.shift.to_bits(), Ordering::Relaxed);
+            shared.step_back.store(set.step_back && !o.demo && !o.window, Ordering::Relaxed);
+        }
+        let wanted = plan(&photos, set.one_scene);
+        if wanted != ordered {
+            turn += 1;
+            for (i, w) in wanted.iter().enumerate().filter(|(i, w)| **w != ordered[*i]) {
+                if let Some((p, f)) = w {
+                    load(&shared, i, p.clone(), *f, turn, senders[i].clone());
+                }
+            }
+            ordered = wanted;
+        }
         if o.seconds.is_some_and(|s| started.elapsed().as_secs_f32() > s) {
             break;
         }
         desktop::set_state(shared.state());
+        let preparing = shared.sides.iter().any(|s| s.answered.load(Ordering::Relaxed) != s.ordered.load(Ordering::Relaxed));
+        options::set_state(shared.mouse.load(Ordering::Relaxed), preparing, shared.stepped_back.load(Ordering::Relaxed));
         relaunch |= host.views.iter().any(|v| !v.alive());
         let ended = threads.iter().any(|t| t.is_finished());
         if o.window && (relaunch || ended) {
@@ -753,11 +985,13 @@ pub fn run(o: RunOptions) -> Result<()> {
                 }
                 unseen = why;
             }
+            let back = shared.stepped_back.load(Ordering::Relaxed);
             for (i, s) in shared.sides.iter().enumerate() {
                 let hidden = !o.demo && (unseen.is_some() || desktop::covered(&s.monitor));
-                if s.hidden.swap(hidden, Ordering::Relaxed) != hidden && unseen.is_none() {
+                if std::mem::replace(&mut covered[i], hidden) != hidden && unseen.is_none() {
                     eprintln!("monitor {}: {}", i + 1, if hidden { "covered, paused" } else { "visible" });
                 }
+                s.hidden.store(hidden || back, Ordering::Relaxed);
             }
             // The camera is needed as long as one monitor shows the desktop.
             shared.paused.store(shared.sides.iter().all(|s| s.hidden.load(Ordering::Relaxed)), Ordering::Relaxed);
@@ -784,22 +1018,21 @@ pub fn run(o: RunOptions) -> Result<()> {
                 }
                 Screens::Same if relaunch || ended => break,
                 Screens::Same => {
-                    for (i, m) in monitors.iter().enumerate() {
-                        let now = current(m);
-                        if now == photos[i] {
-                            continue;
-                        }
-                        match &now {
-                            Some(p) => {
-                                eprintln!("{} monitor {}: wallpaper changed to {}", desktop::time(), i + 1, p.display());
-                                load(p.clone(), build[i], senders[i].clone());
-                            }
-                            None => {
-                                eprintln!("{} monitor {}: no wallpaper picture any more", desktop::time(), i + 1);
-                                gone = Some(gone.unwrap_or(later));
+                    let now: Vec<Option<PathBuf>> = monitors.iter().map(&current).collect();
+                    // Windows may change one monitor after the other: wait until it is done.
+                    if now == coming {
+                        for (i, p) in now.iter().enumerate().filter(|(i, p)| **p != photos[*i]) {
+                            match p {
+                                Some(p) => eprintln!("{} monitor {}: wallpaper changed to {}", desktop::time(), i + 1, p.display()),
+                                None => {
+                                    eprintln!("{} monitor {}: no wallpaper picture any more", desktop::time(), i + 1);
+                                    gone = Some(gone.unwrap_or(later));
+                                }
                             }
                         }
-                        photos[i] = now;
+                        photos = now;
+                    } else {
+                        coming = now;
                     }
                     shared.no_picture.store(photos.iter().all(Option::is_none), Ordering::Relaxed);
                     // A new start takes our picture away. Not at once: while Windows changes
@@ -1205,10 +1438,58 @@ mod tests {
         let mut c = Centre::new();
         for i in 0..20 {
             let e = Eye { x: 40.0 + (i % 3) as f32, y: 150.0, z: 640.0 };
-            assert!(c.relative(e, 0.03).is_none());
+            assert!(c.relative(e, 0.03, false).is_none());
         }
-        let r = c.relative(Eye { x: 91.0, y: 150.0, z: 640.0 }, 0.03).unwrap();
-        assert!((r.x - 50.0).abs() < 1.0 && r.y.abs() < 0.1 && r.z == 640.0, "{r:?}");
+        let r = c.relative(Eye { x: 91.0, y: 150.0, z: 640.0 }, 0.03, false).unwrap();
+        assert!((r.x - 50.0).abs() < 1.0 && r.y.abs() < 0.1 && (r.z - 640.0).abs() < 0.1, "{r:?}");
+    }
+
+    #[test]
+    fn an_unsteady_distance_does_not_move_the_picture() {
+        // The head is 200 mm beside the camera and does not move; its face seems to grow by 3%
+        // for a fifth of a second, as when it turns.
+        let mut c = Centre::new();
+        let (mut most, mut before) = (0f32, 0f32);
+        for i in 0..200 {
+            let z = if (100..106).contains(&i) { 620.0 } else { 640.0 };
+            let seen = Eye { x: 200.0 * z / 640.0, y: 0.0, z };
+            before = before.max((seen.x - 200.0).abs());
+            if let Some(r) = c.relative(seen, 0.034, false) {
+                most = most.max(r.x.abs());
+            }
+        }
+        println!("unsteady distance: {before:.1} mm before, now {most:.1} mm");
+        assert!(most < 3.0);
+    }
+
+    #[test]
+    fn settings_of_older_versions_are_understood() {
+        // As version 1.0.0 wrote them.
+        let old = r#"{"follow": "camera", "camera": "", "camera_fov": 78.0, "camera_delay": 0.04, "depth": 1.25, "camera_monitor": 2, "side_turn": 0.0}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!((s.follow, s.camera_monitor), (Follow::Camera, 2));
+        assert_eq!(s.taste(), Taste { shift: 20, depth: 125, one_scene: false, step_back: true });
+        let odd = Settings { shift: -3.0, depth: 99.0, ..s };
+        assert_eq!(odd.taste(), Taste { shift: 0, depth: options::MOST_DEPTH, one_scene: false, step_back: true });
+    }
+
+    #[test]
+    fn monitors_are_windows_into_one_scene() {
+        let at = |left: i32| {
+            let rect = RECT { left, top: 0, right: left + 3840, bottom: 2160 };
+            Monitor { rect, work: rect, primary: left == 0, mm: [600.0, 340.0] }
+        };
+        let all = [at(0), at(3840)].map(|m| (m, Seat::new(&at(0), &m, 0.0)));
+        let p = Pane::together(&all);
+        assert_eq!(p[0].scene_mm, [1200.0, 340.0]);
+        assert_eq!((p[0].place, p[1].place), ([-300.0, 0.0], [300.0, 0.0]));
+        // Where one ends, the other goes on.
+        assert_eq!(p[0].place[0] + 300.0, p[1].place[0] - 300.0);
+        // Both ask for the same scene, so it is prepared only once.
+        let none = std::path::Path::new("no such photo");
+        assert_eq!(p[0].options(none), p[1].options(none));
+        assert_eq!((p[0].options(none).screen_w, p[0].options(none).screen_h), (7680, 2176));
+        assert_eq!(Pane::alone(&at(0)).options(none), BuildOptions::for_screen(3840, 2160));
     }
 
     #[test]
@@ -1240,7 +1521,7 @@ mod tests {
 
     #[test]
     fn limit_is_soft_and_bounded() {
-        let e = |x: f32| limit(Eye { x, y: 0.0, z: 600.0 }, 600.0, 1.0).x;
+        let e = |x: f32| limit(Eye { x, y: 0.0, z: 600.0 }, 1.0).x;
         assert!((e(20.0) - 20.0).abs() < 0.2);
         assert!(e(100.0) > 90.0 && e(5000.0) <= 230.0);
     }

@@ -12,6 +12,7 @@ struct View {
     screen: vec4<f32>,   // xy = screen size in mm, zw = canvas size in mm
     depth: vec4<f32>,    // x = sink of the farthest point, y = sink of the nearest, z = pixels per mm, w = halo strength
     size: vec4<f32>,     // xy = canvas size in texels, z = output is not sRGB, w = debug view
+    place: vec4<f32>,    // xy = centre of this screen in the scene, in mm
 };
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -35,8 +36,13 @@ fn vs(@builtin(vertex_index) i: u32) -> VsOut {
     return o;
 }
 
+// Place on the canvas, 0 to 1. Several screens can share one scene.
+fn canvas(u: vec2<f32>) -> vec2<f32> {
+    return (u + view.place.xy) / view.screen.zw + 0.5;
+}
+
 fn texel(u: vec2<f32>) -> vec2<i32> {
-    let t = (u / view.screen.zw + 0.5) * view.size.xy;
+    let t = canvas(u) * view.size.xy;
     return vec2<i32>(clamp(t, vec2<f32>(0.0), view.size.xy - 1.0));
 }
 
@@ -54,7 +60,7 @@ fn back_sink(u: vec2<f32>) -> f32 {
 
 // Sharp resampling: Catmull-Rom with nine bilinear taps.
 fn sample_sharp(u: vec2<f32>) -> vec4<f32> {
-    let pos = (u / view.screen.zw + 0.5) * view.size.xy;
+    let pos = canvas(u) * view.size.xy;
     let c = floor(pos - 0.5) + 0.5;
     let f = pos - c;
     let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
@@ -78,7 +84,7 @@ fn sample_sharp(u: vec2<f32>) -> vec4<f32> {
 }
 
 fn sample_back(u: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(back, smp, u / view.screen.zw + 0.5, 0.0).rgb;
+    return textureSampleLevel(back, smp, canvas(u), 0.0).rgb;
 }
 
 struct Hit {

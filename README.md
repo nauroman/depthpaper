@@ -30,7 +30,8 @@
 - Gives every monitor its own photo, drawn for its own place on your desk.
 - Notices a new wallpaper, a slideshow included, and prepares it in the background.
 - Stops drawing and turns the camera off when windows cover the desktop, the PC is locked or the screens are off.
-- Lives as a small keycap near the clock. Click it for the depth, the camera, opening at sign-in and more, in English or Russian.
+- Pauses while other programs keep the PC busy.
+- Lives as a small keycap near the clock. Click it for the settings, the camera, opening at sign-in and more, in English or Russian.
 
 Your own wallpaper is never changed. Quit DepthPaper and it is there again.
 
