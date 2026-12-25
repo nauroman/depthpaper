@@ -679,6 +679,7 @@ pub fn run(o: RunOptions) -> Result<()> {
             if let Err(e) = track(s, set) {
                 eprintln!("tracking stopped: {e:#}");
                 seen.camera_on.store(false, Ordering::Relaxed);
+                *seen.camera_trouble.lock().unwrap() = Some(State::NoCamera);
                 desktop::notify(if cfg!(target_os = "macos") {
                     say(
                         "Following your head has stopped. The picture follows the mouse. To repair it, quit DepthPaper and open it again.",

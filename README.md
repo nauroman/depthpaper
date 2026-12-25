@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Look into your wallpaper.</b><br>
-  DepthPaper gives the photo on your Windows desktop real depth. Move your head, and you look
-  around the trees, houses and people in it, as if the screen were a window. Free for Windows 10 and 11.
+  DepthPaper gives the photo on your desktop real depth. Move your head, and you look around the
+  trees, houses and people in it, as if the screen were a window. Free for Windows and Mac.
 </p>
 
 <p align="center">
@@ -29,12 +29,26 @@
 - Works without a webcam too: the picture then follows the mouse. You choose at the first start.
 - Gives every monitor its own photo, drawn for its own place on your desk.
 - Notices a new wallpaper, a slideshow included, and prepares it in the background.
-- Stops drawing and turns the camera off when windows cover the desktop, the PC is locked or the screens are off.
-- Lives as a small keycap near the clock. Click it for the depth, the camera, opening at sign-in and more, in English or Russian.
+- Stops drawing and turns the camera off when windows cover the desktop, the computer is locked or the screens are off.
+- Lives as a small keycap near the clock or in the Mac's menu bar. Click it for the depth, the camera, opening at sign-in and more, in English or Russian.
 
 Your own wallpaper is never changed. Quit DepthPaper and it is there again.
 
 ## Install
+
+### Mac
+
+Download [DepthPaper-macOS.pkg](https://github.com/nauroman/depthpaper/releases/latest/download/DepthPaper-macOS.pkg)
+from the [newest release](https://github.com/nauroman/depthpaper/releases/latest) and open it. You need a Mac with
+Apple silicon (M1 or later) and macOS 14 or later; 16 GB of memory are recommended.
+
+At the first start DepthPaper asks whether to use the camera, and downloads its neural networks, 900 MB. A new photo
+takes some minutes to prepare; until then your usual wallpaper stays. New versions install themselves while you are away.
+
+To remove it, choose Quit DepthPaper in its menu and move it from Applications to the Trash. The networks and prepared
+photos stay in `~/Library/Application Support/DepthPaper` and `~/Library/Caches/DepthPaper`; delete these folders too.
+
+### Windows
 
 DepthPaper is on its way to the Microsoft Store, which will also keep it up to date. Until then you
 can [build it yourself](#build-it-yourself).
@@ -45,9 +59,10 @@ minutes in a test with four processor cores and no graphics card. After that it 
 
 ## Privacy
 
-Camera pictures are looked at on your PC and forgotten at once. DepthPaper saves no pictures and
-never connects to the internet: the neural networks come with it. No account, no analytics, no
-advertising. More in the [privacy policy](https://nauroman.github.io/depthpaper/privacy.html).
+Camera pictures are looked at on your computer and forgotten at once; DepthPaper never saves or sends
+them. On Windows it never connects to the internet: the neural networks come with it. On a Mac it
+downloads them once and looks for a new version once a day, and that is all. No account, no analytics,
+no advertising. More in the [privacy policy](https://nauroman.github.io/depthpaper/privacy.html).
 
 ## How it works
 
@@ -71,6 +86,14 @@ cargo build --release
 
 `DepthPaper.exe` stays in the background and looks after the wallpaper. For development there is
 `depthpaper-engine.exe`, which does the work and has a command line; run it without arguments for help.
+
+On a Mac you need Rust and Xcode's command line tools. The program downloads the networks by itself.
+
+```bash
+bash packaging/mac/fetch.sh             # ONNX Runtime and Sparkle, once
+cargo run --release --bin depthpaper-engine -- run
+bash packaging/mac/build.sh dist        # the installer
+```
 
 ## More from us
 

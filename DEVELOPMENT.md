@@ -77,7 +77,7 @@ The Store replaces the package. For that, Windows closes the program with a Rest
 - `camera_fov`: horizontal field of view of the camera in degrees, 78 by default;
 - `camera_delay`: delay of the camera in seconds, only for cameras that don't report when a picture was taken;
 - `depth`: strength of the relief, 1 by default;
-- `camera_monitor`: the monitor with the camera, 1 = the main one, then from left to right;
+- `camera_monitor`: the monitor with the camera, 1 = the main one, then from left to right; on a Mac also 0 = its own display, the default there;
 - `side_turn`: by how many degrees the monitors at the side are turned towards the viewer, 0 by default.
 
 ## Commands
@@ -119,7 +119,7 @@ i9-13900KF, RTX 4090, two 4K monitors at 60 Hz, unless something else is said.
 | Preparing a 4K photo | about 70 s |
 | Preparing a 1920×1080 photo on 4 cores / 8 threads without a graphics card | 281 s, up to 9 GB of memory |
 
-Not measured: a camera at 60 pictures/s, weak and built-in graphics, laptops, HDR.
+Not measured: a camera at 60 pictures/s, weak and built-in graphics, laptops, HDR, any Mac.
 
 ## Limits
 
@@ -143,6 +143,12 @@ Not measured: a camera at 60 pictures/s, weak and built-in graphics, laptops, HD
 | Depth Anything 3 Large (not Mono) | CC BY-NC 4.0 | can't be used |
 
 `packaging/collect-licenses.py` writes the licenses of the libraries to `licenses`.
+
+## On a Mac
+
+Preparing a photo, following the eyes and drawing are the same code. `src/mac/` takes the place of the Windows files for the desktop, the camera, the login item and the folders. One program does the work of both Windows programs. How it differs, how the installer and the updates are made, and what a release needs: [packaging/mac/README.md](packaging/mac/README.md).
+
+Changes to `src/app.rs`, `nn.rs` or `scene.rs` can be checked for the Mac on Windows too, without running them: `rustup target add aarch64-apple-darwin`, then `cargo check --target aarch64-apple-darwin --bin depthpaper-engine`.
 
 ## The package for the Microsoft Store
 
