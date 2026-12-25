@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The version comes from Cargo.toml; packaging/mac/build.sh puts it here. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>DepthPaper</string>
+	<key>CFBundleIconFile</key>
+	<string>DepthPaper.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.nauroman.DepthPaper</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ru</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>DepthPaper</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSArchitecturePriority</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>DepthPaper finds the position of your head in the camera picture, so that you can look around the things in your wallpaper. The picture stays on this Mac, and it is never saved or sent.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Your wallpaper picture is in this folder. DepthPaper reads it to give it depth.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Your wallpaper picture is in this folder. DepthPaper reads it to give it depth.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Your wallpaper picture is in this folder. DepthPaper reads it to give it depth.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Roman Naumov</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Your wallpaper picture is on this volume. DepthPaper reads it to give it depth.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Your wallpaper picture is on this volume. DepthPaper reads it to give it depth.</string>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>

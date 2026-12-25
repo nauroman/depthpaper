@@ -1,16 +1,34 @@
+// On a Mac the files with the same names in src/mac take the place of the Windows ones.
 mod again;
 mod app;
+#[cfg_attr(target_os = "macos", path = "mac/autostart.rs")]
 mod autostart;
 mod bake;
+#[cfg_attr(target_os = "macos", path = "mac/camera.rs")]
 mod camera;
+#[cfg_attr(target_os = "macos", path = "mac/desktop.rs")]
 mod desktop;
 mod face;
+#[cfg(target_os = "macos")]
+#[path = "mac/fetch.rs"]
+mod fetch;
 mod img;
+#[cfg(target_os = "macos")]
+#[path = "mac/menu.rs"]
+mod menu;
 mod motion;
 mod nn;
+#[cfg(target_os = "macos")]
+#[path = "mac/photo.rs"]
+mod photo;
+#[cfg_attr(target_os = "macos", path = "mac/place.rs")]
 mod place;
 mod render;
 mod scene;
+#[cfg(target_os = "macos")]
+#[path = "mac/updater.rs"]
+mod updater;
+#[cfg_attr(target_os = "macos", path = "mac/welcome.rs")]
 mod welcome;
 mod words;
 
@@ -36,7 +54,7 @@ DepthPaper: a photo behind the desktop icons that you look into like a window
   depthpaper-engine stop
       Stops the running wallpaper.
   depthpaper-engine autostart [on|off]
-      Starts the wallpaper together with Windows, or not; without on/off tells how it is.
+      Starts the wallpaper at sign-in, or not; without on/off tells how it is.
   depthpaper-engine track [--seconds S]
       Checks the camera and prints the measured eye position.
   depthpaper-engine latency --out FILE [--monitor N] [--seconds S]
@@ -93,9 +111,36 @@ fn options(a: &mut Args) -> Result<BuildOptions> {
     Ok(o)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn main() -> Result<()> {
     desktop::economical(false);
-    let mut a = Args(std::env::args().skip(1).collect());
+    work(std::env::args().skip(1).collect())
+}
+
+/// macOS needs the main thread for windows and menus, so what shows them runs on another one.
+#[cfg(target_os = "macos")]
+fn main() -> Result<()> {
+    desktop::economical(false);
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() && place::bundle().is_some() {
+        // Opened in the Finder or at login.
+        args = ["run", "--background"].map(String::from).to_vec();
+    }
+    match args.first().map(String::as_str) {
+        Some("run" | "latency") => {
+            let look_after = args.iter().any(|a| a == "--background");
+            menu::under_main_loop(move || work(args), look_after)
+        }
+        Some("build" | "snapshot" | "bench" | "track") => {
+            fetch::wait();
+            work(args)
+        }
+        _ => work(args),
+    }
+}
+
+fn work(args: Vec<String>) -> Result<()> {
+    let mut a = Args(args);
     match a.next().as_deref() {
         Some("build") => {
             let o = options(&mut a)?;
@@ -134,7 +179,11 @@ fn main() -> Result<()> {
             match a.next().as_deref() {
                 Some(x @ ("on" | "off")) => {
                     if !autostart::set(x == "on")? {
-                        println!("Windows does not allow it; see Settings > Apps > Startup");
+                        println!("{}", if cfg!(target_os = "macos") {
+                            "macOS does not allow it; see System Settings > General > Login Items"
+                        } else {
+                            "Windows does not allow it; see Settings > Apps > Startup"
+                        });
                     }
                 }
                 None => {}

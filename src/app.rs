@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::RECT;
 
 use crate::again::{self, RELAUNCHED};
 use crate::bake::{self, Baked};
 use crate::camera::{self, Camera};
-use crate::desktop::{self, Command, Monitor, State, View};
+use crate::desktop::{self, Command, Monitor, RECT, State, View};
 use crate::face::{FaceTracker, Locator};
 use crate::motion::{self, Clock, Motion, Sample, Tuning};
+use crate::nn;
 use crate::place;
 use crate::render::{self, Eye, Gpu, Look, Renderer};
 use crate::scene::BuildOptions;
@@ -44,7 +44,7 @@ pub struct Settings {
     pub camera_delay: f64,
     /// Relief strength; 1 = default.
     pub depth: f32,
-    /// Monitor with the camera: 1 = main monitor, then left to right.
+    /// Monitor with the camera: 1 = main monitor, then left to right; 0 = the Mac's own display.
     pub camera_monitor: usize,
     /// How far the monitors at the side are turned towards the viewer, in degrees.
     pub side_turn: f32,
@@ -52,7 +52,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { follow: Follow::Undecided, camera: String::new(), camera_fov: 78.0, camera_delay: 0.040, depth: 1.0, camera_monitor: 1, side_turn: 0.0 }
+        Self { follow: Follow::Undecided, camera: String::new(), camera_fov: 78.0, camera_delay: 0.040, depth: 1.0, camera_monitor: if cfg!(target_os = "macos") { 0 } else { 1 }, side_turn: 0.0 }
     }
 }
 
@@ -237,7 +237,11 @@ impl Shared {
     }
 }
 
+#[cfg(target_os = "macos")]
+use crate::camera::refused;
+
 /// Whether Windows refuses the camera to this program.
+#[cfg(windows)]
 fn refused(e: &anyhow::Error) -> bool {
     use windows::Win32::Foundation::E_ACCESSDENIED;
     e.chain().any(|c| c.downcast_ref::<windows::core::Error>().is_some_and(|w| w.code() == E_ACCESSDENIED))
@@ -245,6 +249,12 @@ fn refused(e: &anyhow::Error) -> bool {
 
 fn track(s: Arc<Shared>, set: Settings) -> Result<()> {
     camera::init_thread()?;
+    while !nn::ready() {
+        if s.quit.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let mut faces = FaceTracker::new()?;
     let want = (!set.camera.is_empty()).then_some(set.camera.as_str());
     let mut locator = Locator::new(set.camera_fov);
@@ -261,7 +271,12 @@ fn track(s: Arc<Shared>, set: Settings) -> Result<()> {
                 *s.camera_trouble.lock().unwrap() = Some(if blocked { State::CameraBlocked } else { State::NoCamera });
                 if !told {
                     eprintln!("camera: {e:#}");
-                    desktop::notify(if blocked {
+                    desktop::notify(if blocked && cfg!(target_os = "macos") {
+                        say(
+                            "macOS does not let DepthPaper use the camera. Choose Allow the Camera in the menu of this icon. Until then the picture follows the mouse.",
+                            "macOS не разрешает DepthPaper использовать камеру. Выберите «Разрешить камеру» в меню этого значка. Пока картинка следует за мышью.",
+                        )
+                    } else if blocked {
                         say(
                             "Windows does not let DepthPaper use the camera. Choose Allow the Camera in the menu of this icon. Until then the picture follows the mouse.",
                             "Windows не разрешает DepthPaper использовать камеру. Выберите «Разрешить камеру» в меню этого значка. Пока картинка следует за мышью.",
@@ -350,16 +365,9 @@ struct Screen {
 impl Screen {
     fn new(view: View) -> Result<Self> {
         let instance = render::instance();
-        let id = std::num::NonZeroIsize::new(view.0).context("no window")?;
-        let handle = raw_window_handle::Win32WindowHandle::new(id);
         // SAFETY: the window lives until the process ends; see desktop::start.
-        let surface = unsafe {
-            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                raw_display_handle: Some(raw_window_handle::WindowsDisplayHandle::new().into()),
-                raw_window_handle: handle.into(),
-            })
-        }
-        .map_err(|e| anyhow!("cannot draw into the window: {e}"))?;
+        let surface = unsafe { instance.create_surface_unsafe(view.target()?) }
+            .map_err(|e| anyhow!("cannot draw into the window: {e}"))?;
         let gpu = Gpu::new(instance, Some(&surface))?;
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps
@@ -369,10 +377,9 @@ impl Screen {
             .find(|f| f.has_srgb_suffix())
             .or(caps.formats.first().copied())
             .context("the GPU cannot show pictures in this window")?;
-        let mut r = windows::Win32::Foundation::RECT::default();
-        unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(view.hwnd(), &mut r)? };
+        let (w, h) = view.pixels()?;
         let mut config = surface
-            .get_default_config(&gpu.adapter, r.right.max(1) as u32, r.bottom.max(1) as u32)
+            .get_default_config(&gpu.adapter, w.max(1), h.max(1))
             .context("unsupported window surface")?;
         config.format = format;
         config.present_mode = wgpu::PresentMode::Fifo;
@@ -401,6 +408,9 @@ fn load(photo: PathBuf, o: BuildOptions, tx: mpsc::Sender<Result<Baked>>) {
     // One after the other: monitors with the same photo then share one finished scene.
     static BUSY: Mutex<()> = Mutex::new(());
     std::thread::spawn(move || {
+        while !nn::ready() {
+            std::thread::sleep(Duration::from_millis(200));
+        }
         let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         let _ = tx.send(bake::open(&photo, o, false, None));
     });
@@ -425,6 +435,8 @@ fn show(
     demo: bool,
     strict: bool,
 ) -> Result<Drawn> {
+    #[cfg(target_os = "macos")]
+    desktop::urgent();
     let side = &shared.sides[i];
     let m = &side.monitor;
     let mut out = Drawn::default();
@@ -605,7 +617,12 @@ pub fn run(o: RunOptions) -> Result<()> {
         desktop::start_with_windows(answer.startup);
     }
     let by_mouse = o.mouse || (set.follow == Follow::Mouse && !o.demo);
-    let home = *all.get(set.camera_monitor.max(1) - 1).or(all.first()).context("no monitor")?;
+    let home = *match set.camera_monitor {
+        0 => camera_home(&all),
+        n => all.get(n - 1),
+    }
+    .or(all.first())
+    .context("no monitor")?;
     let monitors: Vec<Monitor> = match o.monitor {
         Some(n) => vec![*all.get(n).with_context(|| format!("there are only {} monitors", all.len()))?],
         None if o.window => vec![home],
@@ -630,7 +647,7 @@ pub fn run(o: RunOptions) -> Result<()> {
         let (m, c) = (&s.monitor, s.seat.centre);
         eprintln!(
             "monitor {}: {:?}, {}x{} px, {}x{} mm, centre {:.0} mm right and {:.0} mm down from the camera's monitor",
-            i + 1, host.place, m.w(), m.h(), m.mm[0], m.mm[1], c[0], c[1]
+            i + 1, host.place, m.pixels().0, m.pixels().1, m.mm[0], m.mm[1], c[0], c[1]
         );
     }
 
@@ -664,8 +681,13 @@ pub fn run(o: RunOptions) -> Result<()> {
         })?
     };
 
-    let build: Vec<BuildOptions> =
-        monitors.iter().map(|m| BuildOptions::for_screen(m.w() as usize, m.h() as usize)).collect();
+    let build: Vec<BuildOptions> = monitors
+        .iter()
+        .map(|m| {
+            let (w, h) = m.pixels();
+            BuildOptions::for_screen(w, h)
+        })
+        .collect();
     let (mut senders, mut threads) = (vec![], vec![]);
     for (i, view) in host.views.iter().copied().enumerate() {
         let (tx, scenes) = mpsc::channel();
@@ -725,17 +747,31 @@ pub fn run(o: RunOptions) -> Result<()> {
             break;
         }
         if !announced && started.elapsed().as_secs() >= 2 && shared.no_picture.load(Ordering::Relaxed) {
-            desktop::notify(say(
-                "Your desktop shows a plain colour. Choose Change Wallpaper in the menu of this icon and pick a photo: DepthPaper gives it depth.",
-                "На рабочем столе простая заливка. Выберите «Сменить обои» в меню этого значка и укажите фотографию: DepthPaper придаст ей глубину.",
-            ));
+            desktop::notify(if cfg!(target_os = "macos") {
+                say(
+                    "The picture on your desktop cannot be used. Choose a Picture in the menu of this icon: DepthPaper gives it depth.",
+                    "Картинку на рабочем столе использовать не получилось. Нажмите «Выбрать фотографию» в меню этого значка: DepthPaper придаст ей глубину.",
+                )
+            } else {
+                say(
+                    "Your desktop shows a plain colour. Choose Change Wallpaper in the menu of this icon and pick a photo: DepthPaper gives it depth.",
+                    "На рабочем столе простая заливка. Выберите «Сменить обои» в меню этого значка и укажите фотографию: DepthPaper придаст ей глубину.",
+                )
+            });
             announced = true;
         }
-        if !announced && started.elapsed().as_secs() >= 2 && shared.sides.iter().any(|s| !s.ready.load(Ordering::Relaxed)) {
-            desktop::notify(say(
-                "Preparing your wallpaper. This takes about a minute, longer on a slower PC, and is needed once for each picture.",
-                "Готовлю ваши обои. Это занимает около минуты, на медленном компьютере дольше, и нужно один раз для каждой фотографии.",
-            ));
+        if !announced && nn::ready() && started.elapsed().as_secs() >= 2 && shared.sides.iter().any(|s| !s.ready.load(Ordering::Relaxed)) {
+            desktop::notify(if cfg!(target_os = "macos") {
+                say(
+                    "Preparing your wallpaper. This takes some minutes and is needed once for each picture.",
+                    "Готовлю ваши обои. Это занимает несколько минут и нужно один раз для каждой фотографии.",
+                )
+            } else {
+                say(
+                    "Preparing your wallpaper. This takes about a minute, longer on a slower PC, and is needed once for each picture.",
+                    "Готовлю ваши обои. Это занимает около минуты, на медленном компьютере дольше, и нужно один раз для каждой фотографии.",
+                )
+            });
             announced = true;
         }
         if o.window {
@@ -815,6 +851,8 @@ pub fn run(o: RunOptions) -> Result<()> {
     }
 
     shared.quit.store(true, Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    desktop::end_within(Duration::from_secs(8), relaunch);
     let (mut failed, mut predicted) = (None, vec![]);
     for (i, t) in threads.into_iter().enumerate() {
         match t.join().map_err(|_| anyhow!("drawing stopped unexpectedly")).flatten() {
@@ -867,14 +905,30 @@ pub fn run(o: RunOptions) -> Result<()> {
         if std::env::var_os(again::LOOKED_AFTER).is_some() {
             std::process::exit(again::AGAIN);
         }
-        std::thread::sleep(Duration::from_secs(3));
-        std::process::Command::new(std::env::current_exe()?)
-            .args(std::env::args_os().skip(1))
-            .env(RELAUNCHED, "the desktop changed")
-            .spawn()?;
+        #[cfg(target_os = "macos")]
+        desktop::start_copy("the desktop changed", 0)?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            std::thread::sleep(Duration::from_secs(3));
+            std::process::Command::new(std::env::current_exe()?)
+                .args(std::env::args_os().skip(1))
+                .env(RELAUNCHED, "the desktop changed")
+                .spawn()?;
+        }
         return Ok(());
     }
     failed.map_or(Ok(()), Err)
+}
+
+/// The monitor with the camera, if the computer itself has both.
+#[cfg(target_os = "macos")]
+fn camera_home(all: &[Monitor]) -> Option<&Monitor> {
+    all.iter().find(|m| m.builtin)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn camera_home(_: &[Monitor]) -> Option<&Monitor> {
+    None
 }
 
 /// What became of the monitors since the start.
@@ -1213,7 +1267,7 @@ mod tests {
     fn side_monitor_sees_the_same_head_from_its_own_place() {
         let at = |left: i32| {
             let rect = RECT { left, top: 0, right: left + 3840, bottom: 2160 };
-            Monitor { rect, work: rect, primary: left == 0, mm: [600.0, 340.0] }
+            Monitor { rect, work: rect, primary: left == 0, mm: [600.0, 340.0], ..Default::default() }
         };
         let eye = |x, z| Eye { x, y: 0.0, z };
         let (home, right, left) = (at(0), at(3840), at(-3840));

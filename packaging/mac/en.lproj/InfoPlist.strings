@@ -1,0 +1,6 @@
+NSCameraUsageDescription = "DepthPaper finds the position of your head in the camera picture, so that you can look around the things in your wallpaper. The picture stays on this Mac, and it is never saved or sent.";
+NSDesktopFolderUsageDescription = "Your wallpaper picture is in this folder. DepthPaper reads it to give it depth.";
+NSDocumentsFolderUsageDescription = "Your wallpaper picture is in this folder. DepthPaper reads it to give it depth.";
+NSDownloadsFolderUsageDescription = "Your wallpaper picture is in this folder. DepthPaper reads it to give it depth.";
+NSNetworkVolumesUsageDescription = "Your wallpaper picture is on this volume. DepthPaper reads it to give it depth.";
+NSRemovableVolumesUsageDescription = "Your wallpaper picture is on this volume. DepthPaper reads it to give it depth.";

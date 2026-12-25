@@ -2,7 +2,7 @@
 name = "depthpaper"
 version = "1.0.0"
 edition = "2024"
-description = "Gives your Windows wallpaper real depth: move your head and look around the things in the photo"
+description = "Gives your desktop wallpaper real depth: move your head and look around the things in the photo"
 license = "MIT"
 repository = "https://github.com/nauroman/depthpaper"
 homepage = "https://nauroman.github.io/depthpaper/"
@@ -28,7 +28,7 @@ bytemuck = "1.25.2"
 half = "2.7.1"
 image = "0.25.10"
 ndarray = "0.17.2"
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "ndarray", "half"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "ndarray", "half"] }
 pollster = "1.0.3"
 rayon = "1.12.0"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -36,6 +36,27 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 wgpu = "31.0.1"
 raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["webgpu"] }
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = ["objc2-uniform-type-identifiers"] }
+objc2-av-foundation = { version = "0.3.2", features = ["objc2-core-media"] }
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-image-io = "0.3.2"
+objc2-quartz-core = "0.3.2"
+objc2-service-management = "0.3.2"
+objc2-uniform-type-identifiers = "0.3.2"
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.101.0"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>DepthPaper</title>
+  <background file="DepthPaper.png" alignment="bottomleft" scaling="none"/>
+  <background-darkAqua file="DepthPaper.png" alignment="bottomleft" scaling="none"/>
+  <welcome file="welcome.rtf"/>
+  <conclusion file="finish.rtf"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <volume-check><allowed-os-versions><os-version min="14.0"/></allowed-os-versions></volume-check>
+  <options customize="never" hostArchitectures="arm64" require-scripts="true"/>
+  <choices-outline><line choice="app"/></choices-outline>
+  <choice id="app" visible="false"><pkg-ref id="com.nauroman.depthpaper.pkg"/></choice>
+  <pkg-ref id="com.nauroman.depthpaper.pkg" version="@VERSION@">#DepthPaperApp.pkg</pkg-ref>
+  <pkg-ref id="com.nauroman.depthpaper.pkg">
+    <must-close><app id="com.nauroman.DepthPaper"/></must-close>
+  </pkg-ref>
+</installer-gui-script>

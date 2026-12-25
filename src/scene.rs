@@ -87,10 +87,19 @@ impl Clock {
     }
 }
 
+/// A Mac reads its own wallpapers, which are often HEIC, with its own means.
+#[cfg(target_os = "macos")]
+use crate::photo::read;
+
+#[cfg(not(target_os = "macos"))]
+fn read(photo: &Path) -> Result<image::RgbImage> {
+    Ok(image::open(photo)?.to_rgb8())
+}
+
 pub fn build(photo: &Path, o: BuildOptions, debug: Option<&Path>) -> Result<Scene> {
     let started = Instant::now();
     let mut t = Clock(started);
-    let im = image::open(photo).with_context(|| format!("cannot read {}", photo.display()))?.to_rgb8();
+    let im = read(photo).with_context(|| format!("cannot read {}", photo.display()))?;
     let src = Rgb::from_image(&im);
     let (canvas, outside, known) = place(&src, &o);
     t.lap("load photo");
@@ -666,8 +675,11 @@ impl Brush {
             return Ok(vec![]);
         }
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let n = if painter == Painter::Lama { (threads / 8).clamp(1, 3) } else { 1 };
-        let device = nn::Device::Cpu((threads / 4).clamp(2, 8));
+        let copies = if painter == Painter::Lama { (threads / 8).clamp(1, 3) } else { 1 };
+        // A Mac has no threads to spare for: its fast cores do the painting, each with one.
+        #[cfg(target_os = "macos")]
+        let threads = crate::desktop::fast_cores() * 4 / copies;
+        let (n, device) = (copies, nn::Device::Cpu((threads / 4).clamp(2, 8)));
         std::thread::scope(|s| {
             let jobs: Vec<_> = (0..n).map(|_| s.spawn(move || Self::open(painter, device))).collect();
             jobs.into_iter().map(|j| j.join().expect("model loading thread")).collect()

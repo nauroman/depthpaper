@@ -581,6 +581,7 @@ mod tests {
     }
 
     /// Time and processor load at the pace of a camera. Run with --ignored --nocapture.
+    #[cfg(windows)]
     #[test]
     #[ignore = "measurement, takes some seconds"]
     fn cost_at_camera_pace() {

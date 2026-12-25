@@ -1,0 +1,186 @@
+name: Mac
+on:
+  pull_request:
+    paths-ignore: ['docs/**', '**.md', 'packaging/store/**']
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['docs/**', '**.md', 'packaging/store/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # Release tags, and manual runs on main for a dry run, sign with Developer ID and notarize.
+  # Only these runs can read the signing secrets in the mac-release environment.
+  SIGN: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && '1' || '' }}
+
+jobs:
+  package:
+    runs-on: macos-15 # Apple silicon
+    timeout-minutes: 90
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'mac-release' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check that a v tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -nE 's/^version = "(.*)"$/\1/p' Cargo.toml | head -1)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag $GITHUB_REF_NAME does not match $version in Cargo.toml" >&2; exit 1; }
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+      - name: Load the Developer ID certificates into a temporary keychain
+        if: env.SIGN == '1'
+        env:
+          APP_P12: ${{ secrets.MAC_APP_P12 }}
+          INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
+          P12_PASSWORD: ${{ secrets.MAC_P12_PASSWORD }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          for certificate in APP_P12 INSTALLER_P12; do
+            printenv "$certificate" | base64 --decode > "$RUNNER_TEMP/identity.p12"
+            security import "$RUNNER_TEMP/identity.p12" -k "$keychain" -P "$P12_PASSWORD" \
+              -T /usr/bin/codesign -T /usr/bin/productbuild
+            rm "$RUNNER_TEMP/identity.p12"
+          done
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity() { security find-identity -v -p basic "$keychain" | sed -n "s/.*\"\($1: .* (B7UFH23G3L)\)\"\$/\1/p" | head -1; }
+          app=$(identity 'Developer ID Application')
+          installer=$(identity 'Developer ID Installer')
+          test -n "$app" && test -n "$installer"
+          printenv ASC_API_KEY_P8 | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          { echo "MAC_APP_IDENTITY=$app"; echo "MAC_INSTALLER_IDENTITY=$installer"
+            echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"; } >> "$GITHUB_ENV"
+      - run: bash packaging/mac/build.sh dist "$RUNNER_TEMP/app"
+      - name: Tests
+        env:
+          DEPTHPAPER_ROOT: ${{ github.workspace }}
+        run: |
+          # The two small networks are enough for them.
+          bash scripts/fetch-models.sh small
+          cargo test --release --locked --bin depthpaper-engine --target aarch64-apple-darwin
+      - name: Notarize the package with Apple
+        if: env.SIGN == '1'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash packaging/mac/notarize.sh dist/DepthPaper-macOS.pkg
+      # Installed copies read appcast.xml from the newest release and download the zip it names.
+      - name: Make the update for installed copies
+        if: env.SIGN == '1'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+          # A dry run on main may repeat the published build number; a release may not.
+          REQUIRE_NEWER: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
+        run: bash packaging/mac/update.sh "$RUNNER_TEMP/app/DepthPaper.app" dist
+      - name: Remove the signing keychain and API key
+        if: always() && env.SIGN == '1'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: dist/
+
+  # On a clean Mac without any signing secrets.
+  install:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: dist
+      - name: Install, open, remove and install again
+        env:
+          MAC_EXPECT_SIGNED: ${{ env.SIGN }}
+        run: mkdir -p dist/checks && bash tests/mac-install.sh "$PWD/dist/DepthPaper-macOS.pkg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: install-pictures
+          path: dist/checks/
+
+  wallpaper:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: dist
+      - name: Prepare a photo and draw it on the desktop
+        run: |
+          sudo installer -pkg dist/DepthPaper-macOS.pkg -target /
+          bash tests/mac-wallpaper.sh dist/checks
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: wallpaper-pictures
+          path: |
+            dist/checks/
+            ~/Library/Caches/DepthPaper/run.log
+
+  scan:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: dist
+      - name: Scan the downloads with ClamAV
+        run: |
+          docker pull clamav/clamav:stable
+          docker run --rm --network none --entrypoint clamscan clamav/clamav:stable --version
+          docker run --rm --network none --entrypoint clamscan -v "$PWD/dist:/scan:ro" clamav/clamav:stable --recursive /scan
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [install, wallpaper, scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: dist
+      - name: Publish build provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/*
+      - name: Publish the verified downloads
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum DepthPaper-* > SHA256SUMS.txt
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          **Mac:** download \`DepthPaper-macOS.pkg\` and open it. It needs a Mac with Apple silicon (M1 or later) and macOS 14 or later. Installed copies get this version by themselves, from \`DepthPaper-macOS-update.zip\` and the signed \`appcast.xml\`.
+
+          The package is signed with Developer ID and notarized by Apple. It passed the [installation tests and the ClamAV scan]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). The assets include SHA-256 checksums and have GitHub build provenance.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "DepthPaper $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" ./*

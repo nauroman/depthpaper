@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 
 use anyhow::{Context, Result, bail};
+pub use windows::Win32::Foundation::RECT;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -28,7 +29,7 @@ use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, PWSTR, w};
 use crate::again;
 use crate::words::say;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Monitor {
     pub rect: RECT,
     pub work: RECT,
@@ -43,6 +44,9 @@ impl Monitor {
     }
     pub fn h(&self) -> i32 {
         self.rect.bottom - self.rect.top
+    }
+    pub fn pixels(&self) -> (usize, usize) {
+        (self.w() as usize, self.h() as usize)
     }
 }
 
@@ -493,6 +497,19 @@ impl View {
     }
     pub fn alive(self) -> bool {
         unsafe { IsWindow(Some(self.hwnd())).as_bool() }
+    }
+    /// Size of the drawing area.
+    pub fn pixels(self) -> Result<(u32, u32)> {
+        let mut r = RECT::default();
+        unsafe { GetClientRect(self.hwnd(), &mut r)? };
+        Ok((r.right as u32, r.bottom as u32))
+    }
+    pub fn target(self) -> Result<wgpu::SurfaceTargetUnsafe> {
+        let id = std::num::NonZeroIsize::new(self.0).context("no window")?;
+        Ok(wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(raw_window_handle::WindowsDisplayHandle::new().into()),
+            raw_window_handle: raw_window_handle::Win32WindowHandle::new(id).into(),
+        })
     }
 }
 
