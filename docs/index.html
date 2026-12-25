@@ -1,0 +1,344 @@
+<!doctype html>
+<!-- DepthPaper is installed through the Microsoft Store only.
+     STORE: when Microsoft has approved the first version, change data-store="soon" to data-store="live" below. -->
+<html lang="en" data-store="soon">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DepthPaper for Windows</title>
+<meta name="description" content="DepthPaper gives the photo on your Windows desktop real depth. Move your head and look around the trees, houses and people in it. It runs on your PC, works offline and is free.">
+<meta property="og:title" content="DepthPaper">
+<meta property="og:description" content="Look into your wallpaper. Move your head, and the photo on your Windows desktop shows what is behind things.">
+<meta property="og:image" content="https://nauroman.github.io/depthpaper/images/valley.webp">
+<meta property="og:url" content="https://nauroman.github.io/depthpaper/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" sizes="512x512" href="icon.png">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="canonical" href="https://nauroman.github.io/depthpaper/">
+<style>
+  /* The same quiet desk as on our other sites: mist canvas, white sheets, hairlines, ink buttons,
+     one accent. Here the accent is the teal of the keycap, and the desk has a screen on it. */
+  :root {
+    --paper: #f1f5f3; --sheet: #ffffff; --ink: #1d2a28; --ink-2: #55645f; --rule: #dbe4e0;
+    --pen: #0a7568; --on-ink: #ffffff; --bezel: #1b2422; --stand: #c4d0cb; --stand-2: #aebcb6; --shadow: rgba(18, 48, 43, .20);
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px; --s9: 96px;
+    --ease: cubic-bezier(.22, 1, .36, 1);
+    --r-panel: 14px; --r-btn: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0f1514; --sheet: #17201e; --ink: #e8f0ed; --ink-2: #9db0aa; --rule: #26332f;
+      --pen: #4fcbb8; --on-ink: #0f1514; --bezel: #060909; --stand: #2b3835; --stand-2: #202b28; --shadow: rgba(0, 0, 0, .5);
+      color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 400 17px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  img { max-width: 100%; height: auto; display: block; }
+  a { color: var(--pen); text-underline-offset: .18em; transition: color .2s var(--ease); }
+  a:focus-visible { outline: 2px solid var(--pen); outline-offset: 3px; border-radius: 6px; }
+  h1, h2, h3 { font-weight: 600; text-wrap: balance; margin: 0; }
+  h2 { font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.12; letter-spacing: -.02em; }
+  h3 { font-size: 1.2rem; line-height: 1.3; }
+  p { margin: 0; }
+  .wrap { max-width: 1120px; margin-inline: auto;
+    padding-left: max(var(--s5), env(safe-area-inset-left, 0px)); padding-right: max(var(--s5), env(safe-area-inset-right, 0px)); }
+  .intro { max-width: 40rem; color: var(--ink-2); margin-top: var(--s3); }
+
+  header.top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--paper) 88%, transparent);
+    backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid var(--rule); }
+  header.top .wrap { display: flex; align-items: center; gap: var(--s5); height: 60px; }
+  .brand { display: flex; align-items: center; gap: var(--s2); font-weight: 600; font-size: 18px; color: var(--ink); text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  nav { margin-left: auto; display: flex; gap: var(--s5); font-size: 15px; }
+  nav a { color: var(--ink-2); text-decoration: none; }
+  nav a:hover { color: var(--ink); }
+  .support-link { padding: 7px 15px; border-radius: 999px; background: var(--pen); color: var(--paper);
+    font-weight: 600; font-size: 15px; text-decoration: none; white-space: nowrap; transition: filter .2s var(--ease); }
+  .support-link:hover { filter: brightness(1.08); }
+  @media (max-width: 760px) { nav { display: none; } .support-link { margin-left: auto; } }
+
+  .btns { display: flex; flex-wrap: wrap; gap: var(--s3); }
+  .store, .btn { display: inline-flex; flex-direction: column; justify-content: center; min-height: 52px; padding: var(--s2) var(--s5);
+    border-radius: var(--r-btn); text-decoration: none; line-height: 1.15; font-weight: 600; font-size: 16px;
+    transition: transform .2s var(--ease), filter .2s var(--ease); }
+  .store { background: var(--ink); color: var(--on-ink); border: 1px solid var(--ink); }
+  .store small { font-size: 12px; font-weight: 400; opacity: .8; }
+  .store b { font-size: 17px; font-weight: 600; }
+  .store.wait { background: transparent; color: var(--ink); border: 1px dashed var(--ink-2); }
+  .btn { background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); }
+  a.store:hover, a.btn:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  :root[data-store="soon"] .live, :root[data-store="live"] .soon { display: none; }
+
+  .facts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); font-size: 15px; color: var(--ink-2); }
+  .facts li { display: inline-flex; align-items: center; gap: var(--s2); }
+  .facts svg { width: 14px; height: 14px; flex: none; color: var(--pen); }
+
+  /* Hero: the words, and next to them a screen one can look into. */
+  .hero .wrap { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: var(--s6) var(--s7); align-items: center; padding-block: var(--s7) var(--s8); }
+  .hero-text { display: grid; gap: var(--s5); justify-items: start; min-width: 0; }
+  .hero h1 { font-size: clamp(2.5rem, 4.6vw, 3.75rem); line-height: 1.03; letter-spacing: -.035em; }
+  .hero .lead { font-size: clamp(18px, 1.6vw, 20px); color: var(--ink-2); max-width: 31rem; }
+  @media (max-width: 960px) { .hero .wrap { grid-template-columns: minmax(0, 1fr); padding-block: var(--s6) var(--s8); } }
+
+  .monitor { min-width: 0; }
+  .bezel { background: var(--bezel); border-radius: 16px; padding: 9px; box-shadow: 0 30px 60px -30px var(--shadow), 0 2px 6px var(--shadow); }
+  .screen { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #8fc4b8; touch-action: pan-y; }
+  .screen img.still, .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .screen canvas { opacity: 0; transition: opacity .5s var(--ease); }
+  .screen canvas.on { opacity: 1; }
+  .taskbar { position: absolute; inset: auto 0 0; height: 6.4%; min-height: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 1.2%; padding: 0 1.6%;
+    background: rgba(16, 26, 24, .62); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; font-size: clamp(9px, 1vw, 12px); line-height: 1; }
+  .taskbar i { position: absolute; left: 50%; display: flex; gap: 7px; height: 44%; transform: translateX(-50%); }
+  .taskbar i span { height: 100%; aspect-ratio: 1; border-radius: 22%; background: rgba(255, 255, 255, .34); }
+  .taskbar i span:first-child { background: rgba(255, 255, 255, .85); }
+  .taskbar img { height: 58%; width: auto; }
+  .stand { height: 34px; width: 120px; margin: 0 auto; background: linear-gradient(var(--stand-2), var(--stand)); clip-path: polygon(16% 0, 84% 0, 90% 100%, 10% 100%); }
+  .foot { height: 7px; width: 220px; margin: 0 auto; border-radius: 7px 7px 2px 2px; background: var(--stand); }
+  .seat { display: flex; align-items: center; justify-content: center; gap: var(--s4); margin-top: var(--s5); color: var(--ink-2); font-size: 15px; }
+  .seat svg { width: 148px; height: 58px; flex: none; overflow: visible; }
+
+  .sec { padding-block: var(--s9); }
+  .band { background: var(--sheet); border-block: 1px solid var(--rule); }
+  .steps { list-style: none; margin: var(--s7) 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s5); }
+  .steps img { border-radius: 10px; border: 1px solid var(--rule); width: 100%; }
+  .steps h3 { margin-top: var(--s4); }
+  .steps p { color: var(--ink-2); font-size: 16px; margin-top: var(--s1); }
+  @media (max-width: 760px) { .steps { grid-template-columns: minmax(0, 1fr); gap: var(--s6); } .sec { padding-block: var(--s8); } }
+
+  .pairs { margin: var(--s7) 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s6) var(--s8); }
+  .pairs dt { font-weight: 600; font-size: 1.1rem; }
+  .pairs dd { margin: var(--s1) 0 0; color: var(--ink-2); font-size: 16px; }
+  @media (max-width: 760px) { .pairs { grid-template-columns: minmax(0, 1fr); gap: var(--s5); } }
+
+  .get { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: var(--s6) var(--s8); align-items: start; }
+  .get .btns { margin-top: var(--s5); }
+  .get table { width: 100%; border-collapse: collapse; font-size: 16px; }
+  .get th, .get td { text-align: left; vertical-align: top; padding: var(--s3) 0; border-bottom: 1px solid var(--rule); }
+  .get tr:first-child > * { border-top: 1px solid var(--rule); }
+  .get th { font-weight: 600; width: 9.5rem; padding-right: var(--s4); }
+  .get td { color: var(--ink-2); }
+  @media (max-width: 860px) { .get { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 480px) { .get th { width: 7rem; } }
+
+  .closing .wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s5) var(--s7); align-items: center; padding-block: var(--s8); }
+  .closing h2 { font-size: clamp(1.75rem, 3vw, 2.25rem); }
+  @media (max-width: 860px) { .closing .wrap { grid-template-columns: minmax(0, 1fr); } }
+  .support .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s4) var(--s6); padding-block: var(--s6); border-top: 1px solid var(--rule); }
+  .support h2 { font-size: 18px; letter-spacing: 0; }
+  .support p { color: var(--ink-2); max-width: 40rem; margin-top: var(--s1); font-size: 16px; }
+  .support .btn { min-height: 44px; font-size: 15px; }
+
+  footer { border-top: 1px solid var(--rule); color: var(--ink-2); font-size: 15px; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2) var(--s5); padding-block: var(--s5) var(--s7); }
+  footer a { color: var(--ink-2); }
+
+  /* The WiseRelay credit, as on our other sites. */
+  .wiserelay-credit { color: inherit; text-decoration: none; white-space: nowrap; }
+  .wiserelay-credit:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .wiserelay-credit-name { color: var(--ink); }
+  .wiserelay-credit-tld { color: #f00; }
+  @media (prefers-color-scheme: dark) { .wiserelay-credit-name { color: #fff; } }
+
+  /* Our other apps, as the hero's last row. */
+  .more-apps { grid-column: 1 / -1; display: grid; gap: var(--s3); padding-top: var(--s5); border-top: 1px solid var(--rule); }
+  .more-apps h2 { font-size: 15px; line-height: 1.3; letter-spacing: 0; color: var(--ink-2); }
+  .more-apps ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s3); }
+  .more-apps a { display: flex; align-items: center; gap: var(--s3); height: 100%; padding: var(--s2) var(--s3) var(--s2) var(--s2);
+    border: 1px solid var(--rule); border-radius: 12px; background: var(--sheet); color: var(--ink); text-decoration: none;
+    transition: border-color .2s var(--ease), transform .2s var(--ease); }
+  .more-apps a:hover { border-color: var(--pen); transform: translateY(-1px); }
+  .more-apps img { width: 44px; height: 44px; flex: none; }
+  .more-apps b { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; }
+  .more-apps small { display: block; font-size: 13px; line-height: 1.35; color: var(--ink-2); }
+  @media (max-width: 1080px) { .more-apps ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { .more-apps ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 420px) { .more-apps ul { grid-template-columns: minmax(0, 1fr); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition-duration: 0s !important; }
+  }
+</style>
+</head>
+
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon.svg" width="28" height="28" alt="">DepthPaper</a>
+    <nav aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#desktop">On your desktop</a>
+      <a href="#get">Install</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#help">Questions</a>
+    </nav>
+    <a class="support-link" href="https://ko-fi.com/nauroman">♥ Support</a>
+  </div>
+</header>
+
+<main>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div class="hero-text">
+        <h1 id="hero-title">Look into your wallpaper.</h1>
+        <p class="lead">DepthPaper gives the photo on your Windows desktop real depth. Move your head, and you look around the trees, houses and people in it, as if the screen were a window.</p>
+        <div class="btns">
+          <a class="store live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
+          <span class="store wait soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+        </div>
+        <ul class="facts" aria-label="Facts">
+          <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Free</li>
+          <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Open source</li>
+          <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Works offline</li>
+          <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Webcam optional</li>
+        </ul>
+      </div>
+
+      <div class="monitor" id="demo">
+        <div class="bezel">
+          <div class="screen" id="screen">
+            <img class="still" src="images/valley.webp" width="1920" height="1080" alt="A valley cut from paper: mountains, fir trees, a red cabin and a river in front of a pale sun. The picture shifts as you move the pointer, and near things move more than far ones." fetchpriority="high">
+            <canvas id="view" aria-hidden="true"></canvas>
+            <div class="taskbar" aria-hidden="true"><i><span></span><span></span><span></span><span></span></i><img src="icon.svg" alt=""><span>9:41</span></div>
+          </div>
+        </div>
+        <div class="stand" aria-hidden="true"></div><div class="foot" aria-hidden="true"></div>
+        <div class="seat">
+          <svg viewBox="0 0 148 58" aria-hidden="true">
+            <path id="sight" d="M30 5L74 46L118 5" fill="currentColor" fill-opacity=".12" stroke="none"/>
+            <path d="M30 4H118" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>
+            <circle id="head" cx="74" cy="47" r="8" fill="var(--pen)"/>
+          </svg>
+          <p><span id="hint">Move the pointer.</span> On your desktop, your head does this.</p>
+        </div>
+      </div>
+
+      <aside class="more-apps" aria-labelledby="more-apps-title">
+        <h2 id="more-apps-title">More from us</h2>
+        <ul>
+          <li><a href="https://nauroman.github.io/arrowkeys/"><img src="images/apps/arrowkeys.svg" width="44" height="44" alt=""><span><b>ArrowKeys</b><small>Caps Lock + J K L I move the cursor</small></span></a></li>
+          <li><a href="https://nauroman.github.io/ambitype-site/"><img src="images/apps/ambitype.svg" width="44" height="44" alt=""><span><b>Ambitype</b><small>Fixes words typed in the wrong layout</small></span></a></li>
+          <li><a href="https://nauroman.github.io/HotkeyAI/"><img src="images/apps/hotkeyai.svg" width="44" height="44" alt=""><span><b>HotkeyAI</b><small>Rewrites your text with one shortcut</small></span></a></li>
+          <li><a href="https://saymetronome.com"><img src="images/apps/saymetronome.svg" width="44" height="44" alt=""><span><b>Say Metronome</b><small>A metronome you control by voice</small></span></a></li>
+          <li><a href="https://rotorlash.com"><img src="images/apps/rotorlash.svg" width="44" height="44" alt=""><span><b>ROTORLASH</b><small>Multiplayer drone combat game</small></span></a></li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <section id="how" class="sec band" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 id="how-title">From a flat photo to a view</h2>
+      <p class="intro">DepthPaper takes the wallpaper you already have. It prepares each picture once, on your PC. These are the real steps for the valley above.</p>
+      <ol class="steps">
+        <li><img src="images/step-photo.webp" width="960" height="540" loading="lazy" alt="The valley as an ordinary flat picture">
+          <h3>It starts with your photo</h3><p>Any picture works. Something close to you with something far behind it works best.</p></li>
+        <li><img src="images/step-depth.webp" width="960" height="540" loading="lazy" alt="The same valley as a depth map: the trees in front are dark, the sky is pale">
+          <h3>It judges how far everything is</h3><p>A neural network measures the picture. Dark is near, pale is far.</p></li>
+        <li><img src="images/step-behind.webp" width="960" height="540" loading="lazy" alt="The valley without the cabin and the trees in front; the hills behind them are painted in">
+          <h3>It paints what was hidden</h3><p>A second network fills in the hills behind the cabin and the trees, so there is something to see when you look past them.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="desktop" class="sec" aria-labelledby="desktop-title">
+    <div class="wrap">
+      <h2 id="desktop-title">On your desktop</h2>
+      <p class="intro">Your icons, taskbar and windows stay as they are. DepthPaper draws between the wallpaper and the icons, and your own wallpaper is there again when you quit.</p>
+      <dl class="pairs">
+        <div><dt>Your head moves the picture</dt><dd>The webcam shows DepthPaper where your eyes are. It follows the whole head, so blinking or glancing aside doesn’t move the picture.</dd></div>
+        <div><dt>Or the mouse does</dt><dd>No webcam, or you would rather not use it? The picture follows the pointer instead. You choose at the first start and can change it at any time.</dd></div>
+        <div><dt>Every monitor</dt><dd>Each screen has its own photo and is drawn for its own place on your desk.</dd></div>
+        <div><dt>Quiet when you work</dt><dd>When windows cover the desktop, the PC is locked or the screens are off, DepthPaper stops drawing and turns the camera off.</dd></div>
+        <div><dt>New wallpaper, new depth</dt><dd>Change the wallpaper in Windows as usual, or let a slideshow do it. DepthPaper notices and prepares the new picture.</dd></div>
+        <div><dt>As deep as you like</dt><dd>Click the keycap near the clock for more or less depth, the camera, and opening at sign-in. The menu speaks English and Russian.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="get" class="sec band" aria-labelledby="get-title">
+    <div class="wrap get">
+      <div>
+        <h2 id="get-title">Install it</h2>
+        <p class="intro">Get it from the Microsoft Store and open it. It asks one question, camera or mouse, and starts on your wallpaper. The Store keeps it up to date, and it opens again by itself after an update.</p>
+        <div class="btns">
+          <a class="store live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
+          <span class="store wait soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+        </div>
+      </div>
+      <table>
+        <tr><th scope="row">Windows</th><td>Windows 11, or Windows 10 version 2004 and later, 64-bit (x64)</td></tr>
+        <tr><th scope="row">Graphics</th><td>A graphics card with DirectX 12 is recommended. Without one the processor prepares the pictures, more slowly.</td></tr>
+        <tr><th scope="row">Memory</th><td>16 GB recommended</td></tr>
+        <tr><th scope="row">Disk</th><td>About 1 GB, because the neural networks come with the app, and up to 130 MB for each prepared picture. It keeps the last 12.</td></tr>
+        <tr><th scope="row">Camera</th><td>Any webcam, optional</td></tr>
+        <tr><th scope="row">New picture</th><td>About a minute on a fast PC. In our test with four processor cores and no graphics card, about five minutes.</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section id="privacy" class="sec" aria-labelledby="privacy-title">
+    <div class="wrap">
+      <h2 id="privacy-title">What the camera sees stays with you</h2>
+      <p class="intro">DepthPaper looks at each camera picture for a moment, notes where your eyes are, and forgets the picture. It saves no pictures and sends nothing: the app never connects to the internet. There is no account, no analytics and no advertising. The <a href="privacy.html">privacy policy</a> says the same in full, and you can check it in the <a href="https://github.com/nauroman/depthpaper">source code</a>.</p>
+    </div>
+  </section>
+
+  <section id="help" class="sec band" aria-labelledby="help-title">
+    <div class="wrap">
+      <h2 id="help-title">Questions</h2>
+      <p class="intro">Something else? <a href="https://github.com/nauroman/depthpaper/issues">See open questions</a> or <a href="https://github.com/nauroman/depthpaper/issues/new">ask a new one on GitHub</a>.</p>
+      <dl class="pairs">
+        <div><dt>Where is DepthPaper after I open it?</dt><dd>It has no window. Look for the teal keycap near the clock; it may be under the <b>^</b> arrow. Click it for the menu.</dd></div>
+        <div><dt>I opened it, and the wallpaper is still flat</dt><dd>The first line of the menu says what it is doing. A new picture takes about a minute, longer on a slower PC. If your desktop is a plain colour, choose <b>Change Wallpaper…</b> and pick a photo.</dd></div>
+        <div><dt>It follows the mouse, although I chose the camera</dt><dd>Windows may not let it use the camera. Choose <b>Allow the Camera…</b> in the menu and turn DepthPaper on in the Windows settings. Another app that is using the camera can also be the reason.</dd></div>
+        <div><dt>The picture is off to one side</dt><dd>Sit as you usually do and choose <b>I’m Sitting in the Centre Now</b> in the menu.</dd></div>
+        <div><dt>Do I need 3D glasses?</dt><dd>No. The depth comes from movement: near things shift more than far ones, as they do through a real window. Both eyes see the same picture.</dd></div>
+        <div><dt>Two people look at the screen</dt><dd>DepthPaper follows the nearest face. Everyone else sees the picture move.</dd></div>
+        <div><dt>Some edges look odd</dt><dd>What was hidden in the photo is invented, and thin things such as wires and antennas are hard to cut out. <b>Less Depth</b> in the menu makes it less visible.</dd></div>
+        <div><dt>How do I remove it?</dt><dd>Uninstall it like any other app. Windows deletes its settings and prepared pictures with it; your wallpaper stays.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="closing" aria-labelledby="closing-title">
+    <div class="wrap">
+      <div>
+        <h2 id="closing-title">See what is behind the trees.</h2>
+        <p class="intro">Free for Windows 10 and 11.</p>
+      </div>
+      <div class="btns">
+        <a class="store live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
+        <span class="store wait soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="support" class="support" aria-labelledby="support-title">
+    <div class="wrap">
+      <div>
+        <h2 id="support-title">Support DepthPaper</h2>
+        <p>DepthPaper is free. If you like your new desktop, you can leave a tip on Ko-fi. It pays for the time to keep DepthPaper updated.</p>
+      </div>
+      <div class="btns">
+        <a class="btn" href="https://ko-fi.com/nauroman">♥ Support on Ko-fi</a>
+        <a class="btn" href="https://github.com/nauroman/depthpaper">★ Star on GitHub</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>DepthPaper · <a href="https://github.com/nauroman/depthpaper/blob/main/LICENSE">MIT license</a> · <a class="wiserelay-credit" href="https://wiserelay.ca/" target="_blank" rel="noopener noreferrer" aria-label="Build by wiserelay.ca (opens in a new tab)">Build by <span class="wiserelay-credit-name">wiserelay.</span><span class="wiserelay-credit-tld">ca</span></a></span>
+    <span><a href="https://github.com/nauroman/depthpaper">GitHub</a> · <a href="https://github.com/nauroman/depthpaper/issues">Help</a> · <a href="privacy.html">Privacy policy</a></span>
+  </div>
+</footer>
+<script src="demo/demo.js" defer></script>
+</body>
+</html>

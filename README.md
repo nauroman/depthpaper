@@ -1,42 +1,85 @@
-# 3dframe
+<p align="center">
+  <img src="docs/icon.svg" width="112" height="112" alt="DepthPaper icon">
+</p>
 
-Интерактивные 3D-обои: фотография на рабочем столе выглядит как вид из окна. Камера определяет, где находятся глаза, и картинка перестраивается под эту точку зрения. Всё считается локально, видео с камеры не сохраняется и никуда не отправляется. Камера включена, только пока виден рабочий стол: под окнами во весь экран, на заблокированном компьютере и при погасших экранах она выключается.
+<h1 align="center">DepthPaper</h1>
 
-## Запуск
+<p align="center">
+  <b>Look into your wallpaper.</b><br>
+  DepthPaper gives the photo on your Windows desktop real depth. Move your head, and you look
+  around the trees, houses and people in it, as if the screen were a window. Free for Windows 10 and 11.
+</p>
+
+<p align="center">
+  <a href="https://nauroman.github.io/depthpaper/"><b>Website, with a live demo</b></a>
+  &nbsp;&nbsp;
+  <a href="https://nauroman.github.io/depthpaper/privacy.html">Privacy</a>
+  &nbsp;&nbsp;
+  <a href="https://ko-fi.com/nauroman">Support on Ko-fi</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/readme-demo.webp" width="720" alt="Animation: a valley cut from paper, seen from the left and from the right. The fir trees and the red cabin in front move more than the mountains and the sun behind them.">
+</p>
+
+## What it does
+
+- Takes the wallpaper you already have. There is nothing to set up and no pictures to buy.
+- Follows your head with the webcam. Blinking or glancing aside doesn't move the picture.
+- Works without a webcam too: the picture then follows the mouse. You choose at the first start.
+- Gives every monitor its own photo, drawn for its own place on your desk.
+- Notices a new wallpaper, a slideshow included, and prepares it in the background.
+- Stops drawing and turns the camera off when windows cover the desktop, the PC is locked or the screens are off.
+- Lives as a small keycap near the clock. Click it for the depth, the camera, opening at sign-in and more, in English or Russian.
+
+Your own wallpaper is never changed. Quit DepthPaper and it is there again.
+
+## Install
+
+DepthPaper is on its way to the Microsoft Store, which will also keep it up to date. Until then you
+can [build it yourself](#build-it-yourself).
+
+You need 64-bit Windows 11, or Windows 10 version 2004 or later. A graphics card with DirectX 12 and
+16 GB of memory are recommended. A new photo takes about a minute on a fast PC, and took about five
+minutes in a test with four processor cores and no graphics card. After that it opens within seconds.
+
+## Privacy
+
+Camera pictures are looked at on your PC and forgotten at once. DepthPaper saves no pictures and
+never connects to the internet: the neural networks come with it. No account, no analytics, no
+advertising. More in the [privacy policy](https://nauroman.github.io/depthpaper/privacy.html).
+
+## How it works
+
+1. A neural network ([Depth Anything 3](https://github.com/ByteDance-Seed/Depth-Anything-3)) measures how far away everything in the photo is.
+2. A second one ([LaMa](https://github.com/advimman/lama)) paints what is hidden behind the things in front, so there is something to see when you look past them.
+3. Two small ones ([YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [MediaPipe Face Mesh](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)) find your head and where your eyes are in it.
+4. The graphics card draws the scene for exactly that point of view, in a window between your wallpaper and your icons.
+
+The details, measurements and limits are in [DEVELOPMENT.md](DEVELOPMENT.md).
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs), Visual Studio with C++, and the .NET SDK (it checks a signature).
 
 ```powershell
-.\scripts\fetch-models.ps1     # модели, около 930 МБ, один раз
-.\scripts\fetch-runtime.ps1    # ONNX Runtime и DirectML, один раз
+.\scripts\fetch-models.ps1     # the neural networks, about 930 MB, once
+.\scripts\fetch-runtime.ps1    # ONNX Runtime and DirectML, once
 cargo build --release
-.\target\release\frame3d.exe run
+.\target\release\DepthPaper.exe
 ```
 
-Программа берёт текущие обои. Новую фотографию она готовит около минуты, результат сохраняется в `cache` (12 последних сцен, по 130 МБ). Меню (центр, глубина, мышь или камера, автозапуск, выход) находится в значке возле часов.
+`DepthPaper.exe` stays in the background and looks after the wallpaper. For development there is
+`depthpaper-engine.exe`, which does the work and has a command line; run it without arguments for help.
 
-`frame3dw.exe` делает то же, что `frame3d run`, но без окна консоли: для двойного щелчка и автозапуска. Она остаётся в фоне и запускает обои заново после сбоя (до 8 раз подряд); если закрыть их самому через меню, `frame3d stop` или Диспетчер задач, они не вернутся. Сообщения пишутся в `cache\run.log`, предыдущий журнал остаётся в `cache\run.old.log`.
+## More from us
 
-| Команда | Что делает |
-|---|---|
-| `frame3d run` | 3D-обои под иконками на всех мониторах |
-| `frame3d run --monitor 2` | только на втором мониторе |
-| `frame3d run --mouse` | точка зрения следует за мышью, камера не нужна |
-| `frame3d run --demo` | точка зрения движется сама |
-| `frame3d run --photo файл.jpg` | другая фотография |
-| `frame3d stop` | остановить |
-| `frame3d autostart on` | запускать вместе с Windows; `off` отключает, без слова показывает состояние |
-| `frame3d track` | проверка камеры: положение глаз, шум, частота кадров, сдвиг при моргании |
-| `frame3d latency --out файл.csv` | фон светлеет и темнеет, камера записывает отсвет: так измеряется задержка |
-| `frame3d snapshot`, `frame3d bench` | кадры для заданных положений глаз и скорость рендера |
+[ArrowKeys](https://nauroman.github.io/arrowkeys/) ·
+[Ambitype](https://nauroman.github.io/ambitype-site/) ·
+[HotkeyAI](https://nauroman.github.io/HotkeyAI/) ·
+[Say Metronome](https://saymetronome.com) ·
+[ROTORLASH](https://rotorlash.com)
 
-Автозапуск хранит полный путь к `target\release\frame3dw.exe`. Если папка проекта переехала, включите его заново.
+## License
 
-`settings.json` в корне проекта (создаётся при изменении глубины из меню):
-
-- `camera`: часть названия камеры, пусто = первая настоящая;
-- `camera_fov`: горизонтальный угол обзора камеры в градусах, по умолчанию 78;
-- `camera_delay`: задержка камеры в секундах, нужна, только если камера сама не сообщает время снимка;
-- `depth`: сила рельефа, по умолчанию 1;
-- `camera_monitor`: монитор с камерой, 1 = основной, дальше слева направо;
-- `side_turn`: на сколько градусов боковые мониторы повёрнуты к зрителю, по умолчанию 0.
-
-Устройство программы и план до магазинов: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+[MIT](LICENSE). The neural networks and libraries have their own licenses, listed in [licenses](licenses/README.txt).
