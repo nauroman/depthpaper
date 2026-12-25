@@ -1,12 +1,12 @@
 """Draws the pictures of the Microsoft Store page: poster, box art and the screenshots in both languages.
 
-  python packaging/store/make-pictures.py
+  python packaging/store/make-pictures.py [part of a name]
 
 They are HTML pages pictured by headless Chrome or Edge. What the program shows in them is real:
 source/view-*.webp come from "depthpaper-engine snapshot", source/question-*.png and
 source/menu-*.png are the program's own windows, docs/images/step-*.webp are the steps of a scene.
 """
-import pathlib, subprocess, tempfile
+import pathlib, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -47,7 +47,7 @@ def look(title):
 def menu(title, lang):
     return f"""<div class="shot" style="padding-bottom:0"><h1>{title}</h1><div class="screen" style="margin-top:58px"><div class="in">
 <img src="{SRC}/view-centre.webp" width="1420" height="799">
-<img class="menu" src="{SRC}/menu-{lang}.png" style="position:absolute;right:52px;bottom:66px;height:560px">
+<img class="menu" src="{SRC}/menu-{lang}.png" style="position:absolute;right:52px;bottom:66px;height:605px">
 <div class="bar" style="height:52px;padding:0 26px;gap:22px;font-size:20px"><img src="{ICON}" width="28" height="28"><span>9:41</span></div>
 </div></div></div>"""
 
@@ -100,5 +100,5 @@ def draw(item):
 
 
 with ThreadPoolExecutor(4) as pool:
-    for line in pool.map(draw, PICTURES.items()):
+    for line in pool.map(draw, [i for i in PICTURES.items() if "".join(sys.argv[1:2]) in i[0]]):
         print(line)
