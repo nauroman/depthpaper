@@ -25,12 +25,13 @@ Free · all markets · public · as soon as certified.
 
 | Field | Value |
 | --- | --- |
-| Category | Personalization |
+| Category | Personalization → Wallpaper + lock screens |
+| Personal information | Yes: the camera sees the user, although nothing is saved or sent |
 | Privacy policy URL | https://nauroman.github.io/depthpaper/privacy.html |
 | Website | https://nauroman.github.io/depthpaper/ |
 | Support contact | https://github.com/nauroman/depthpaper/issues |
-| Product declarations | leave the accessibility box unchecked: not tested |
-| System requirements | Minimum: mouse, 8 GB of memory, DirectX 12. Recommended: webcam, 16 GB of memory, DirectX 12, 4 GB of video memory |
+| Product declarations | Tick "generative AI features": a network paints what was hidden in the photo. Leave the accessibility box unchecked: not tested. The rest as it is |
+| System requirements | Minimum: 8 GB of memory, DirectX 12 with feature level 11. Recommended: mouse, camera, 16 GB of memory, 4 GB of video memory |
 
 ## 4. Age ratings (IARC questionnaire)
 
@@ -77,7 +78,7 @@ GOOD TO KNOW
 • A new photo takes about a minute to prepare on a fast PC with a graphics card, and several minutes on a PC without one. After that it opens within seconds.
 • The depth comes from movement: both eyes see the same picture, so you don't need 3D glasses.
 • It follows one viewer, the nearest one.
-• What was hidden in the photo is invented, so some edges may look odd, especially around thin things such as wires.
+• What was hidden in the photo is painted by an AI model on your PC, so some edges may look odd, especially around thin things such as wires. If it paints something it shouldn't, tell us: github.com/nauroman/depthpaper/issues
 • The app takes about 1 GB, because its neural networks work on your PC, and up to 130 MB for each of the last 12 photos.
 
 DepthPaper is free and open source: github.com/nauroman/depthpaper
@@ -111,7 +112,8 @@ nauroman
 - How DepthPaper prepares a photo on your PC
 
 **Store logos**
-9:16 poster art: `images/PosterArt-1440x2160.png`; 1:1 box art: `images/BoxArt-1080x1080.png`.
+9:16 poster art: `images/PosterArt-1440x2160.png`; 1:1 box art: `images/BoxArt-1080x1080.png`;
+1:1 app tile icon: `images/StoreLogo-300x300.png`; 16:9 super hero art: `images/HeroArt-1920x1080.png`.
 
 ## 7. Store listing: Russian (Russia)
 
@@ -148,7 +150,7 @@ DepthPaper превращает обои в окно. Сдвиньте голо�
 • На быстром компьютере с видеокартой новая фотография готовится около минуты, без видеокарты несколько минут. Потом она открывается за секунды.
 • Глубина возникает от движения: оба глаза видят одну картинку, поэтому 3D-очки не нужны.
 • DepthPaper следит за одним зрителем, самым близким.
-• Скрытое на фотографии придумывается, поэтому некоторые края могут выглядеть странно, особенно у тонких предметов вроде проводов.
+• Скрытое на фотографии дорисовывает нейросеть на вашем компьютере, поэтому некоторые края могут выглядеть странно, особенно у тонких предметов вроде проводов. Если она нарисовала что-то неподходящее, напишите нам: github.com/nauroman/depthpaper/issues
 • Приложение занимает около 1 ГБ, потому что его нейросети работают на вашем компьютере, и ещё до 130 МБ на каждую из 12 последних фотографий.
 
 DepthPaper бесплатен, исходный код открыт: github.com/nauroman/depthpaper
