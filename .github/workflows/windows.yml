@@ -1,0 +1,32 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**.md']
+  pull_request:
+    paths-ignore: ['docs/**', '**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The two small networks that find the face; the large ones are not needed for the tests.
+      - name: Fetch what the tests need
+        shell: pwsh
+        run: |
+          ./scripts/fetch-models.ps1 -Only face*
+          ./scripts/fetch-runtime.ps1
+
+      - name: Tests
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked

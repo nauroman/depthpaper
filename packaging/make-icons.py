@@ -5,7 +5,7 @@
 Needs Pillow and Chrome or Edge, which draws the SVG once in a large size.
 """
 import io, pathlib, struct, subprocess, tempfile
-from PIL import Image, ImageDraw
+from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SVG = ROOT / "assets/DepthPaper.svg"
@@ -66,23 +66,8 @@ for t in sizes:
     data += png.getvalue()
 (ROOT / "assets/DepthPaper.ico").write_bytes(struct.pack("<HHH", 0, 1, len(sizes)) + entries + data)
 
-# The website and the Store page.
+# The website and the Store page. Its other pictures come from store/make-pictures.py.
 save(tile(512, 512, 512), ROOT / "docs/icon.png")
 (ROOT / "docs/icon.svg").write_bytes(SVG.read_bytes())
-
-
-def poster(w, h, icon):
-    im = Image.new("RGB", (w, h))
-    d = ImageDraw.Draw(im)
-    for y in range(h):
-        k = y / (h - 1)
-        d.line([(0, y), (w, y)], fill=tuple(round(a + (b - a) * k) for a, b in zip((232, 246, 243), (190, 224, 218))))
-    im.paste(big.resize((icon, icon), Image.LANCZOS), ((w - icon) // 2, (h - icon) // 2), big.resize((icon, icon), Image.LANCZOS))
-    return im
-
-
-store = ROOT / "packaging/store/images"
-save(tile(300, 300, 300), store / "StoreLogo-300x300.png")
-save(poster(1080, 1080, 620), store / "BoxArt-1080x1080.png")
-save(poster(1440, 2160, 820), store / "PosterArt-1440x2160.png")
+save(tile(300, 300, 300), ROOT / "packaging/store/images/StoreLogo-300x300.png")
 print("done")

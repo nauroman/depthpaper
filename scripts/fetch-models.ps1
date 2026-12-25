@@ -1,5 +1,7 @@
-# Downloads the neural network models used by 3dframe into ./models.
+# Downloads the neural network models used by DepthPaper into ./models.
 # Every file is pinned to an exact repository revision and checked by SHA-256.
+param([string]$Only = '*')  # e.g. face*: only the small networks, enough for the tests
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -30,7 +32,7 @@ $models = @(
     }
 )
 
-foreach ($m in $models) {
+foreach ($m in $models | Where-Object { $_.File -like $Only }) {
     $dst = Join-Path $dir $m.File
     if ((Test-Path $dst) -and ((Get-FileHash $dst -Algorithm SHA256).Hash -eq $m.Sha)) {
         "ok (cached)  $($m.File)"
@@ -38,7 +40,7 @@ foreach ($m in $models) {
     }
     $tmp = "$dst.part"
     $url = "https://huggingface.co/$($m.Repo)/resolve/$($m.Rev)/$($m.File)"
-    Invoke-WebRequest -Uri $url -OutFile $tmp -UserAgent '3d-wallpaper-model-fetch'
+    Invoke-WebRequest -Uri $url -OutFile $tmp
     $hash = (Get-FileHash $tmp -Algorithm SHA256).Hash
     if ($hash -ne $m.Sha) {
         Remove-Item $tmp -Force
