@@ -21,7 +21,7 @@ use objc2_foundation::{NSArray, NSDictionary, NSNotification, NSObject, NSObject
 use objc2_uniform_type_identifiers::UTTypeImage;
 
 use crate::words::say;
-use crate::{autostart, desktop, fetch, place, updater};
+use crate::{autostart, desktop, fetch, options, place, updater};
 
 const WEBSITE: &str = "https://nauroman.github.io/depthpaper/";
 const PRIVACY: &str = "https://nauroman.github.io/depthpaper/privacy.html";
@@ -33,6 +33,8 @@ pub enum Command {
     Recenter,
     Deeper,
     Flatter,
+    /// From the settings window.
+    Taste(options::Taste),
     /// Follow the head with the camera, or the mouse.
     UseCamera(bool),
     /// Only Windows needs this, when Explorer has restarted.
@@ -52,7 +54,7 @@ pub fn listen() -> mpsc::Receiver<Command> {
     rx
 }
 
-fn send(c: Command) -> bool {
+pub fn send(c: Command) -> bool {
     COMMANDS.lock().unwrap().as_ref().is_some_and(|tx| tx.send(c).is_ok())
 }
 
@@ -73,18 +75,21 @@ pub enum State {
     CameraBlocked,
     /// Nobody sees the desktop.
     Resting,
+    /// Other programs keep the Mac busy.
+    SteppedBack,
     /// No picture can be found.
     NoPicture,
 }
 
 impl State {
-    const ALL: [State; 7] = [
+    const ALL: [State; 8] = [
         State::Preparing,
         State::Camera,
         State::Mouse,
         State::NoCamera,
         State::CameraBlocked,
         State::Resting,
+        State::SteppedBack,
         State::NoPicture,
     ];
 
@@ -103,6 +108,7 @@ impl State {
             State::NoCamera => say("no camera, following the mouse", "нет камеры, следую за мышью"),
             State::CameraBlocked => say("camera not allowed, following the mouse", "камера запрещена, следую за мышью"),
             State::Resting => say("resting, the desktop is covered", "отдыхаю, рабочий стол закрыт"),
+            State::SteppedBack => say("paused, the Mac is busy", "пауза, компьютер занят"),
             State::NoPicture => say("choose a photo as wallpaper", "выберите фотографию для обоев"),
         }
         .into()
@@ -242,7 +248,11 @@ impl Delegate {
         let mtm = self.mtm();
         menu.removeAllItems();
         let add = |id: isize, text: &str, enabled: bool, ticked: bool| {
-            let key = if id == 13 { ns_string!("q") } else { ns_string!("") };
+            let key = match id {
+                13 => ns_string!("q"),
+                14 => ns_string!(","),
+                _ => ns_string!(""),
+            };
             // SAFETY: the action takes the menu item, as `choose` expects.
             let i = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -273,6 +283,7 @@ impl Delegate {
         line();
         add(5, say("More Depth", "Глубже"), true, false);
         add(6, say("Less Depth", "Площе"), true, false);
+        add(14, say("Settings\u{2026}", "Настройки\u{2026}"), true, false);
         add(7, say("Choose a Picture\u{2026}", "Выбрать фотографию\u{2026}"), true, false);
         add(8, say("Wallpaper Settings\u{2026}", "Настройки обоев\u{2026}"), true, false);
         line();
@@ -311,6 +322,7 @@ fn chosen(mtm: MainThreadMarker, id: isize) {
                 NSApplication::sharedApplication(mtm).terminate(None);
             }
         }
+        14 => options::open(mtm),
         _ => {}
     }
 }

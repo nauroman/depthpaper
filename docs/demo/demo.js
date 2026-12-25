@@ -3,7 +3,7 @@
 (function () {
   "use strict";
   var CANVAS = [2176, 1272], VISIBLE = [1920, 1080]; // prepared size and the part on the screen, in pixels
-  var MM = [600, 337.5], REST = 600, FAR = 0.13, NEAR = -0.05; // as Look::new in src/render.rs
+  var MM = [600, 337.5], REST = 600, FAR = 0.13, NEAR = -0.05; // as Look::relief in src/render.rs
 
   var VERTEX = "#version 300 es\nout vec2 uv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p.x*2.-1.,1.-p.y*2.,0.,1.);}";
   var FRAGMENT = `#version 300 es

@@ -13,22 +13,80 @@ pub struct Eye {
     pub z: f32,
 }
 
+/// How the scene stands in relation to the screen.
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
     /// Physical screen size in millimetres.
     pub screen_mm: [f32; 2],
+    /// Size of all the screens that show this scene together, and where the centre of this
+    /// one is, seen from the centre of all.
+    pub scene_mm: [f32; 2],
+    pub place: [f32; 2],
     /// Viewing distance at which the photo looks exactly like the original.
     pub rest: f32,
     /// Sink of the farthest and of the nearest point (see shader.wgsl).
     pub far: f32,
     pub near: f32,
+    /// How much larger than the screen the photo is shown.
+    pub zoom: f32,
     /// Highlights revealed background, for debugging.
     pub show_hidden: bool,
 }
 
 impl Look {
-    pub fn new(screen_mm: [f32; 2]) -> Self {
-        Self { screen_mm, rest: 600.0, far: 0.13, near: -0.05, show_hidden: false }
+    /// A relief on the surface of the screen: near things stand out a little, far ones lie
+    /// behind it. The picture stays in its place and only turns when the eye moves.
+    /// `depth`: strength of the relief, 1 = usual.
+    pub fn relief(screen_mm: [f32; 2], depth: f32) -> Self {
+        Self { screen_mm, scene_mm: screen_mm, place: [0.0; 2], rest: 600.0, far: 0.13 * depth, near: -0.05 * depth, zoom: 1.0, show_hidden: false }
+    }
+
+    /// The screen is a window, and the scene stands behind it. When the head moves, the
+    /// farthest things go along with it on the screen by the part `shift` of the way, near
+    /// ones less. `shift` 1 is a scene at infinity: exact for a real landscape, but without
+    /// stereo vision the eye takes it for a flat picture that slides about. The difference
+    /// between near and far is what makes depth. `depth` 1 = usual, as for the relief.
+    pub fn window(screen_mm: [f32; 2], depth: f32, shift: f32) -> Self {
+        let far = shift.clamp(0.05, 1.0);
+        // The painted margins (`BuildOptions`) are enough for small shifts. For larger ones the
+        // photo becomes larger than the window, and moving uncovers what the frame hides.
+        let zoom = ((1.0 + 0.57 * far) / 1.134).max(1.0);
+        // Only a little may stand out in front of the glass: the frame would cut it off.
+        Self { far, near: (far - 0.15 * depth).max(-0.1), zoom, ..Self::relief(screen_mm, depth) }
+    }
+
+    /// The same view for a screen that shows only its part of a scene.
+    pub fn of(self, scene_mm: [f32; 2], place: [f32; 2]) -> Self {
+        Self { scene_mm, place, ..self }
+    }
+
+    /// A step on the way from this look (0) to another one (1).
+    pub fn towards(self, to: Self, k: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        Self { far: mix(self.far, to.far), near: mix(self.near, to.near), zoom: mix(self.zoom, to.zoom), ..self }
+    }
+
+    /// Keeps the eye where the window shows only what the scene contains. Ordinary movements
+    /// are not changed at all; the limit is approached softly. `margin`: how far the scene goes
+    /// on beyond the photo's part on the screen, compared with the size of that part.
+    pub fn inside(&self, margin: [f32; 2], e: Eye) -> Eye {
+        // Exact up to 60% of the limit.
+        let soft = |v: f32| if v < 0.6 { v } else { 0.6 + 0.4 * ((v - 0.6) / 0.4).tanh() };
+        let half = self.scene_mm.map(|v| v / 2.0);
+        // Picture hidden behind the frame on each side, in mm.
+        let spare = [0, 1].map(|i| half[i] * (self.zoom * (1.0 + 2.0 * margin[i]) - 1.0));
+        // Either the farthest or the nearest things move most, seen from the glass.
+        let sink = self.far.max(-self.near);
+        // Leaning in shows more on all sides. It may use half of what is there.
+        let most = (0.5 * spare[0] / (half[0] * sink)).min(0.5 * spare[1] / (half[1] * sink));
+        let lean = self.rest / e.z.max(1.0) - 1.0;
+        let lean = if lean > 0.0 { most * soft(lean / most) } else { lean.max(-0.4) };
+        // The rest is there for moving sideways. Leaning back shows more of what stands in front of the glass.
+        let wider = (self.far * lean).max(self.near * lean).max(0.0);
+        let reach = [0, 1].map(|i| (spare[i] - half[i] * wider) / (sink * (1.0 + lean)));
+        let r = (e.x / reach[0]).hypot(e.y / reach[1]);
+        let k = if r > 1e-3 { soft(r) / r } else { 1.0 };
+        Eye { x: e.x * k, y: e.y * k, z: self.rest / (1.0 + lean) }
     }
 }
 
@@ -39,6 +97,7 @@ struct Uniform {
     screen: [f32; 4],
     depth: [f32; 4],
     size: [f32; 4],
+    place: [f32; 4],
 }
 
 pub struct Gpu {
@@ -176,19 +235,25 @@ impl Renderer {
         }
     }
 
+    /// See `Look::inside`.
+    pub fn margin(&self) -> [f32; 2] {
+        [0, 1].map(|i| self.margin[i] / (self.canvas[i] - 2.0 * self.margin[i]))
+    }
+
     pub fn draw(&self, gpu: &Gpu, target: &wgpu::TextureView, look: &Look, eye: Eye) {
         let [cw, ch] = self.canvas;
         let (sw, sh) = (cw - 2.0 * self.margin[0], ch - 2.0 * self.margin[1]);
-        let [mw, mh] = look.screen_mm;
+        let ([mw, mh], [aw, ah]) = (look.screen_mm, look.scene_mm);
         // How far the view is from the resting one, in pixels: at rest the photo is untouched.
-        let px = sw / mw;
+        let px = sw / aw;
         let zoom = (look.rest / eye.z - 1.0).abs() * mw * 0.5;
         let shift = ((eye.x.hypot(eye.y)) + zoom) * (look.far - look.near) * px;
         let u = Uniform {
             eye: [eye.x, eye.y, eye.z.max(100.0), look.rest],
-            screen: [mw, mh, mw * cw / sw, mh * ch / sh],
+            screen: [mw, mh, aw * cw / sw * look.zoom, ah * ch / sh * look.zoom],
             depth: [look.far, look.near, px, ((shift - 0.5) / 3.0).clamp(0.0, 1.0)],
             size: [cw, ch, self.encode_srgb as u8 as f32, look.show_hidden as u8 as f32],
+            place: [look.place[0], look.place[1], 0.0, 0.0],
         };
         gpu.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let mut enc = gpu.device.create_command_encoder(&Default::default());
@@ -286,4 +351,74 @@ pub fn wait(gpu: &Gpu) -> Result<()> {
         .poll(wgpu::PollType::Wait { submission_index: None, timeout: None })
         .map_err(|e| anyhow!("{e:?}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::BuildOptions;
+
+    /// Margins of a scene for a wide screen.
+    fn margin() -> [f32; 2] {
+        let o = BuildOptions::for_screen(3840, 2160);
+        [o.margin_x as f32 / 3840.0, o.margin_y as f32 / 2160.0]
+    }
+
+    /// Where the line of sight through a point of the screen meets the photo, on one axis.
+    fn seen(look: &Look, p: f32, eye: f32, z: f32, w: f32) -> f32 {
+        p + w * ((p - eye) * look.rest / z - p)
+    }
+
+    #[test]
+    fn window_shows_things_where_a_real_one_would() {
+        let look = Look::window([600.0, 340.0], 1.0, 1.0);
+        for (x, z) in [(-80.0, 600.0), (120.0, 600.0), (60.0, 480.0)] {
+            for w in [look.near, 0.95, 0.9999] {
+                // A thing this far behind the glass, seen at point `u` from the usual place.
+                let (u, depth) = (90.0, look.rest * w / (1.0 - w));
+                let thing = u * (look.rest + depth) / look.rest;
+                // The straight line from the eye to the thing passes the glass here.
+                let p = x + (thing - x) * z / (z + depth);
+                assert!((seen(&look, p, x, z, w) - u).abs() < 0.5);
+            }
+        }
+        // The farthest things stand still in the room: they move on the screen as the head does.
+        assert!((seen(&look, 90.0 + 70.0, 70.0, 600.0, look.far) - 90.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn nobody_looks_past_the_end_of_the_scene() {
+        for screen in [[600.0, 340.0], [310.0, 175.0], [800.0, 335.0]] {
+            for (shift, depth) in [(0.0, 1.0), (0.0, 2.0), (0.2, 1.0), (0.2, 2.0), (0.6, 1.0), (1.0, 0.0), (1.0, 2.0)] {
+            let look = Look::window(screen, depth, shift);
+            for x in [-900.0, -150.0, 0.0, 60.0, 900.0] {
+                for y in [-500.0, 0.0, 90.0] {
+                    for z in [150.0, 350.0, 520.0, 600.0, 900.0, 4000.0] {
+                        let e = look.inside(margin(), Eye { x, y, z });
+                        for (i, eye) in [e.x, e.y].into_iter().enumerate() {
+                            let end = screen[i] / 2.0 * look.zoom * (1.0 + 2.0 * margin()[i]);
+                            for p in [-screen[i] / 2.0, screen[i] / 2.0] {
+                                for w in [look.far, look.near] {
+                                    let u = seen(&look, p, eye, e.z, w);
+                                    assert!(u.abs() <= end + 0.01, "{look:?} {x} {y} {z}: {u} beyond {end}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_movements_are_followed_exactly() {
+        for look in [0.2, 0.4, 0.7, 1.0].map(|shift| Look::window([600.0, 340.0], 1.0, shift)) {
+        for (x, y) in [(0.0, 0.0), (50.0, 0.0), (-100.0, 0.0), (0.0, 55.0), (60.0, -40.0)] {
+            let e = look.inside(margin(), Eye { x, y, z: 600.0 });
+            assert!((e.x - x).abs() < 0.01 && (e.y - y).abs() < 0.01, "{e:?}");
+        }
+        assert!(look.inside(margin(), Eye { x: 160.0, y: 0.0, z: 600.0 }).x > 140.0);
+        }
+    }
 }
