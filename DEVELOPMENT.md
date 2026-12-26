@@ -31,7 +31,7 @@ The first idea was to generate many pictures from different points in advance an
 3. The distance comes from the size of the rigid part of the face. The iris (11.7 mm on average) is only used to learn the real size of this face once: by itself it is too small and noisy.
 4. Cameras report times in steps of 15.6 ms although they take pictures evenly. A straight line through the last 60 of them recovers the true times (`Clock`).
 5. The camera sees the direction of the head very exactly, its distance only roughly: the size of the face also changes when the head turns. Position is direction times distance, so the distance is smoothed strongly (1 Hz) before it is used (`Centre` in `app.rs`). The view itself counts the head as always equally far away; otherwise the picture would stretch and shrink all the time.
-6. A Kalman filter estimates position, speed and acceleration and predicts the point for the moment the frame is shown (`Head`). The picture follows it like on a spring without oscillation: its speed never changes with a jerk. The spring is soft (1 Hz) while the head is still and stiffer (3.5 Hz) in motion, with no step in between: a threshold makes the picture wait and then rush after the head. The values were found on recordings of live movement (`DEPTHPAPER_TRACE=file.csv` together with `--seconds`, then `depthpaper-engine tune`). When the face is lost, the picture holds for 3 s and then glides back.
+6. A Kalman filter evens out the measured positions, and the picture follows them later but softly, like on a spring without oscillation (`Head`). Nothing is predicted: a prediction is wrong at every start, stop and turn, and correcting it shook the picture three times as much as the head moved. The spring is the same at every speed, because a threshold makes the picture wait and then rush after the head. The setting "Smoothness" makes it softer: 1.2 Hz at 50 %, 0.5 Hz at 100 %. At 0 % there is no smoothing except 15 Hz (0.02 s), which bridges the time between two pictures of the camera; without that every measurement would be a small jerk. `depthpaper-engine tune file.csv` shows on a recording (`DEPTHPAPER_TRACE=file.csv` together with `--seconds`) how late and how evenly the picture follows. When the face is lost, the picture holds for 3 s and then glides back.
 7. The usual position of the head becomes the centre. From there the photo is seen straight on.
 
 **3. Drawing** (`render.rs`, `shader.wgsl`)
@@ -52,7 +52,9 @@ Both use the same prepared scene. `Look::inside` keeps the eye where the window 
 
 Monitors with the same photo can be windows into one scene (`Pane` in `app.rs`): the photo then goes on from one to the next. It is off by default, because it shows only a strip of the photo, larger and softer, and its middle falls on the gap between two monitors. It works only with the camera.
 
-What limits the illusion is the delay: about 90 ms from a movement to its light on the screen, 50 of them in the camera. Steady movements are predicted well, a sudden start cannot be. No linear filter would do much better than this one; a faster camera would help most.
+What limits the illusion is the delay: about 90 ms from a movement to its light on the screen, 50 of them in the camera. The smoothness adds to it, about 0.24 s with the usual value: an even movement that comes later looks better than an uneven one that comes in time. With the mouse the same setting makes the spring softer or firmer; the usual value is the one from version 1.0, and at 0 % the picture is where the pointer is.
+
+When a pause begins, the picture runs out within 0.8 s instead of stopping dead. Afterwards it waits where it stands until the camera has found the head.
 
 Windows moves programs without an active window to its efficient cores, where a face takes 22 ms instead of 10. So the program asks for the ordinary cores at the start (`economical` in `desktop.rs`), and late camera pictures are skipped.
 
@@ -89,7 +91,7 @@ The Store replaces the package. For that, Windows closes the program with a Rest
 | `settings.json` | `LocalState` of the package | the project folder |
 | Scenes and `run.log` | `LocalCache\cache` of the package | `cache` in the project folder |
 
-The settings window (`options.rs`, opened from the menu of the icon) changes the shift, the depth, `one_scene` and `step_back`. `settings.json` may contain:
+The settings window (`options.rs`, opened from the menu of the icon) changes the shift, the depth, the smoothness, `one_scene` and `step_back`. `settings.json` may contain:
 
 - `follow`: `camera` or `mouse`;
 - `camera`: part of the name of the camera, empty = the first real one;
@@ -97,6 +99,7 @@ The settings window (`options.rs`, opened from the menu of the icon) changes the
 - `camera_delay`: delay of the camera in seconds, only for cameras that don't report when a picture was taken;
 - `depth`: strength of the relief, 1 by default;
 - `shift`: how far the farthest things go along with the head, 0.2 by default, 1 = all the way;
+- `smooth`: how softly the picture moves, 0.5 by default, from 0 (not at all) to 1 (floats after the viewer);
 - `one_scene`: monitors with the same photo show one scene together, `false` by default;
 - `step_back`: pause while other programs keep the PC busy, `true` by default;
 - `camera_monitor`: the monitor with the camera, 1 = the main one, then from left to right;
@@ -133,9 +136,9 @@ i9-13900KF, RTX 4090, two 4K monitors at 60 Hz, unless something else is said.
 | Live camera, 1440p, 30 pictures/s | noise 0.15–0.2 mm, distance 0.8–0.9 mm; about 10 ms per picture |
 | From light to the finished position of the eyes | 64 ms (95 % below 65), about 50 of it in the camera |
 | From drawing a frame to light on the screen | 24 ms (seen by the camera) |
-| Head still, artificial noise like that of the camera | steps of the picture up to 0.02 mm |
-| Movement up to 37 cm to the side, from three recordings | error 9–15 mm (median), 22–40 mm (95 %) |
-| Unevenness of that movement | 0.8–1.4 mm; the head itself 0.8–1.6 mm |
+| Head still, artificial noise like that of the camera | steps of the point of view up to 0.03 mm, 0.35 mm at smoothness 0 % |
+| Delay of the picture against the head, four recordings | 100 ms at smoothness 0 %, 183 ms at 25 %, 330 ms at 50 %, about 600 ms at 100 % |
+| Trembling of the picture's speed in them | 2–7 mm/s with the usual smoothness, 17–39 mm/s at 0 %; the head itself 15–37 mm/s |
 | Graphics card, picture moving on two monitors | about 33 % of an RTX 4090 at a reduced 1320 MHz, 1.1 GB of its memory |
 | Blinking, live camera, head almost still | the point between the irises moved by 4.5–6.7 mm, the position from the head by 1.5–2.2 mm |
 | Preparing a 4K photo | about 70 s |

@@ -1,10 +1,9 @@
-//! Turns noisy, delayed eye measurements into a smooth eye position for "now".
+//! Turns noisy, delayed eye measurements into a smooth movement of the picture.
 //!
-//! A camera delivers 30 to 60 positions per second, each several tens of milliseconds
-//! old. The display needs a position at every refresh, valid for the moment the frame
-//! becomes visible. A Kalman filter estimates position and speed and the position is
-//! carried forward by the known delay. The picture follows as if on a spring, so its speed
-//! never jumps: a soft spring while the head is still, a firm one while it moves.
+//! A camera delivers 30 to 60 positions per second, each several tens of milliseconds old. The
+//! head can't be caught up with: a prediction for "now" is wrong at every start, stop and turn,
+//! and its corrections shook the picture three times as much as the head itself moved. So the
+//! picture follows later but softly, as if on a spring. How softly, the user decides.
 
 use std::collections::VecDeque;
 
@@ -100,6 +99,25 @@ impl Axis {
     }
 }
 
+/// The usual smoothness, between 0 (none at all) and 1 (floats after the viewer).
+pub const SMOOTH: f64 = 0.5;
+
+/// How many times firmer the spring is than with the usual smoothness: 0.4 at the soft end.
+/// Without any smoothness it is so firm that the picture is at its goal in every frame.
+fn firmer(smooth: f64) -> f64 {
+    (smooth / SMOOTH).powf(-1.3).min(1000.0)
+}
+
+/// Moves `x` with the speed `v` for `dt` seconds towards a goal that itself moves at the speed
+/// `goes`, like an object on a critically damped spring: the speed never jumps, and nothing swings.
+fn spring(x: &mut f64, v: &mut f64, goal: f64, goes: f64, hz: f64, dt: f64) {
+    let w = std::f64::consts::TAU * hz;
+    let (e, de) = (*x - (goal - goes * dt), *v - goes);
+    let (k, fade) = (de + w * e, (-w * dt).exp());
+    *x = goal + (e + k * dt) * fade;
+    *v = goes + (de - w * k * dt) * fade;
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Tuning {
     /// Time from the light hitting the camera to the frame being visible, in seconds.
@@ -120,6 +138,8 @@ pub struct Tuning {
     pub trust: f64,
     /// A slowly drifting head is followed faster once the picture is this many mm behind.
     pub gap: f64,
+    /// See `SMOOTH`; there the values above count as they are.
+    pub smooth: f64,
 }
 
 impl Default for Tuning {
@@ -134,6 +154,7 @@ impl Default for Tuning {
             sure_span: 20.0,
             trust: 0.9,
             gap: 3.0,
+            smooth: SMOOTH,
         }
     }
 }
@@ -193,15 +214,7 @@ impl Motion {
         let dt = (now - before).clamp(0.0, 0.1);
         let age = self.last.map_or(f64::MAX, |l| now - l);
         let (mut out, mut moving) = (prev, speed_before);
-        // The picture follows like an object on a critically damped spring: its speed never
-        // jumps, and it does not lag behind a target that moves steadily at speed `v`.
-        let mut follow = |i: usize, target: f64, v: f64, hz: f64| {
-            let w = std::f64::consts::TAU * hz;
-            let (e, de) = (prev[i] - (target - v * dt), speed_before[i] - v);
-            let (k, fade) = (de + w * e, (-w * dt).exp());
-            out[i] = target + (e + k * dt) * fade;
-            moving[i] = v + (de - w * k * dt) * fade;
-        };
+        let mut follow = |i: usize, target: f64, v: f64, hz: f64| spring(&mut out[i], &mut moving[i], target, v, hz, dt);
         if age > LOST {
             for i in 0..3 {
                 follow(i, rest[i], 0.0, 0.5);
@@ -213,6 +226,7 @@ impl Motion {
             let side = self.axes[0].v.hypot(self.axes[1].v);
             let behind = (self.axes[0].x - prev[0]).hypot(self.axes[1].x - prev[1]);
             let far = (self.axes[2].x - prev[2]).abs();
+            let firm = firmer(t.smooth);
             // The distance is noisier, so it takes a clearer movement to count.
             for (i, (speed, behind, scale)) in
                 [(side, behind, 1.0), (side, behind, 1.0), (self.axes[2].v.abs(), far, 3.0)].into_iter().enumerate()
@@ -221,8 +235,9 @@ impl Motion {
                 let sure = ((speed / scale - t.sure_from) / t.sure_span).clamp(0.0, 1.0);
                 let late = (behind / scale / t.gap - 0.5).clamp(0.0, 1.0);
                 let hz = t.calm_hz + (t.move_hz - t.calm_hz) * sure.max(late);
-                let v = a.v * sure * t.trust;
-                follow(i, a.x + v * ahead, v, hz);
+                // Without a spring every wrong prediction would be seen.
+                let v = a.v * sure * t.trust / firm.max(1.0);
+                follow(i, a.x + v * ahead, v * firm.min(1.0), hz * firm);
             }
         }
         self.out = Some((out, moving, now));
@@ -232,9 +247,8 @@ impl Motion {
 
 /// How the picture follows the head.
 ///
-/// Seen through a window, a far scene goes along with the head one to one, so every error
-/// shows. The values were found on recordings of live movement: they let the picture creep as
-/// little as possible against the room, without moving more unevenly than the head itself.
+/// There is no difference between a still head and a moving one, and nothing sets in at a
+/// certain speed: every such change could be seen as a jerk.
 #[derive(Clone, Copy, Debug)]
 pub struct Following {
     /// Measurement noise in mm.
@@ -242,20 +256,20 @@ pub struct Following {
     /// Typical head acceleration in mm/s², and how long it lasts in seconds.
     pub accel: f64,
     pub lasts: f64,
-    /// Firmness of the spring that pulls the picture, in Hz: for a still head and for a moving
-    /// one. Around `moves` mm/s it changes from one to the other; there is no step.
-    pub calm: f64,
-    pub spring: f64,
-    pub moves: f64,
-    /// Around this speed in mm/s the prediction sets in, also without a step.
-    pub sure: f64,
-    /// Part of the predicted way that is taken; below 1 it overshoots less when the head turns back.
-    pub trust: f64,
+    /// See `SMOOTH`.
+    pub smooth: f64,
 }
 
 impl Default for Following {
     fn default() -> Self {
-        Self { noise: 0.55, accel: 500.0, lasts: 0.08, calm: 1.0, spring: 3.5, moves: 25.0, sure: 40.0, trust: 0.7 }
+        Self { noise: 0.55, accel: 500.0, lasts: 0.08, smooth: SMOOTH }
+    }
+}
+
+impl Following {
+    /// Firmness of the spring that pulls the picture, in Hz.
+    fn firm(&self) -> f64 {
+        (1.22 * firmer(self.smooth)).min(BRIDGE)
     }
 }
 
@@ -307,19 +321,32 @@ impl Track {
     }
 }
 
-/// Where the head is right now, sideways and vertically, from late and noisy measurements.
+/// Where the picture is while it follows the head, sideways and vertically.
 pub struct Head {
     tracks: [Track; 2],
     last: Option<f64>,
+    /// So long the picture has been waiting for a face, in seconds. Pauses don't count.
+    alone: f64,
+    /// Since when the face is seen again.
+    found: f64,
     /// Shown position, its speed, and when that was.
     out: Option<([f64; 2], [f64; 2], f64)>,
     /// From drawing a frame to its light, in seconds.
     lead: f64,
-    following: Following,
+    pub following: Following,
 }
 
-/// No movement is predicted further ahead than this, in seconds.
-const AHEAD: f64 = 0.14;
+/// The picture aims at where the head was this many seconds before the frame is seen. A usual
+/// camera has just measured that, so nothing has to be predicted.
+const LATE: f64 = 0.09;
+
+/// Between two measurements the head is thought to go on, for so many seconds at most.
+const GAP: f64 = 0.035;
+
+/// Even without any smoothness the picture is not firmer than this, in Hz. It costs 0.02 s and
+/// bridges the time between two pictures of the camera. Otherwise every new measurement would be
+/// a small jerk, and the picture would shake twice as much as the head.
+const BRIDGE: f64 = 15.0;
 
 /// So long the picture stays where it is when the face is lost, for example because the viewer
 /// looks aside. Then it glides back.
@@ -327,7 +354,7 @@ const HOLD: f64 = 3.0;
 
 impl Head {
     pub fn new(lead: f64, following: Following) -> Self {
-        Self { tracks: [Track::new(0.0, 1.0); 2], last: None, out: None, lead, following }
+        Self { tracks: [Track::new(0.0, 1.0); 2], last: None, alone: 0.0, found: 0.0, out: None, lead, following }
     }
 
     /// Adds a measurement taken at time `t` (seconds, same clock as `at`). `blink`: closed lids
@@ -341,48 +368,34 @@ impl Head {
                     a.update(z, dt, if blink { slack } else { 0.0 }, &self.following);
                 }
             }
-            _ => self.tracks = p.map(|x| Track::new(x, self.following.noise)),
+            _ => {
+                self.tracks = p.map(|x| Track::new(x, self.following.noise));
+                self.found = t;
+            }
         }
         self.last = Some(t);
+        self.alone = 0.0;
     }
 
     /// Position for a frame drawn at time `now`. (0, 0) is the usual one.
     pub fn at(&mut self, now: f64) -> [f32; 2] {
         let f = &self.following;
-        let (was, speed, before) = self.out.unwrap_or(([0.0; 2], [0.0; 2], now));
+        let (mut out, mut speed, before) = self.out.unwrap_or(([0.0; 2], [0.0; 2], now));
         let dt = (now - before).clamp(0.0, 0.1);
-        let age = self.last.map_or(f64::MAX, |l| now - l);
-        let (goal, v, hz) = if age > HOLD {
-            ([0.0; 2], [0.0; 2], 0.25)
-        } else {
-            let ahead = (age + self.lead).min(AHEAD);
-            let [x, y] = self.tracks.map(|t| t.now[1]);
-            let above = |speed: f64| {
-                let s = ((x * x + y * y) / (speed * speed)).powi(2);
-                s / (s + 1.0)
-            };
-            let sure = above(f.sure) * f.trust;
-            let there = self.tracks.map(|t| t.after(ahead, f.lasts));
-            // Nothing new for a while: the picture comes to rest where the head was going.
-            let runs = if age + self.lead < AHEAD { sure } else { 0.0 };
-            (
-                [0, 1].map(|i| self.tracks[i].now[0] + sure * (there[i][0] - self.tracks[i].now[0])),
-                there.map(|t| runs * t[1]),
-                f.calm + (f.spring - f.calm) * above(f.moves),
-            )
+        self.alone += dt;
+        let (goal, hz) = match self.last {
+            Some(last) if self.alone <= HOLD => {
+                let on = (now + self.lead - LATE - last).clamp(0.0, GAP);
+                // The viewer may turn up somewhere else: the picture goes there without a jump.
+                let since = (now - self.found).max(0.0);
+                (self.tracks.map(|t| t.after(on, f.lasts)[0]), f.firm().min(1.2 + 20.0 * since * since))
+            }
+            _ => ([0.0; 2], 0.25),
         };
-        // Like an object on a critically damped spring: the speed never jumps, and the picture
-        // does not lag behind a head that moves steadily.
-        let w = std::f64::consts::TAU * hz;
-        let fade = (-w * dt).exp();
-        let (mut out, mut moving) = (was, speed);
         for i in 0..2 {
-            let (e, de) = (was[i] - (goal[i] - v[i] * dt), speed[i] - v[i]);
-            let k = de + w * e;
-            out[i] = goal[i] + (e + k * dt) * fade;
-            moving[i] = v[i] + (de - w * k * dt) * fade;
+            spring(&mut out[i], &mut speed[i], goal[i], 0.0, hz, dt);
         }
-        self.out = Some((out, moving, now));
+        self.out = Some((out, speed, now));
         out.map(|v| v as f32)
     }
 }
@@ -392,18 +405,13 @@ pub type Sample = (f64, f64, Eye);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Score {
-    /// Largest change between frames (99%) while the head is still, mm.
-    pub tremble: f64,
-    /// Median and 95% error while the head moves, mm.
-    pub moving: [f64; 2],
-    /// The same while the head is almost still.
-    pub still: [f64; 2],
-    /// 95% of the change of speed between frames while moving, mm: unevenness.
-    pub rough: f64,
-    /// The same for the real movement: nothing can be smoother without lagging.
-    pub real: f64,
-    /// Number of frames: almost still, moving, completely still.
-    pub frames: [usize; 3],
+    /// So much later than the head the picture gets there, in ms.
+    pub late: f64,
+    /// How much the speed of the picture trembles, in mm/s: its difference from the mean of a
+    /// quarter of a second. And the same for the head itself.
+    pub shake: f64,
+    pub head: f64,
+    pub frames: usize,
 }
 
 /// Replays a recording as a 60 Hz display would have shown it.
@@ -441,15 +449,9 @@ pub fn score(shown: &[(f64, Eye)], trace: &[Sample]) -> Score {
             mt + (numbers[i] - mn) * a / b
         })
         .collect();
-    let speed = |i: usize| {
-        let (a, b) = (i.saturating_sub(1), (i + 1).min(trace.len() - 1));
-        let (p, q) = (trace[a].2, trace[b].2);
-        ((q.x - p.x) as f64).hypot((q.y - p.y) as f64) / (times[b] - times[a]).max(1e-3)
-    };
-    let (mut tremble, mut moving, mut still, mut rough, mut real) = (vec![], vec![], vec![], vec![], vec![]);
-    let mut truth: Vec<(usize, f32, f32)> = vec![];
+    let mut truth: Vec<(usize, Eye)> = vec![];
     for i in 32..shown.len() {
-        let ((t, p), (_, q), (_, r)) = (shown[i], shown[i - 1], shown[i - 2]);
+        let t = shown[i].0;
         let j = times.partition_point(|s| *s < t);
         if j < 15 || j + 2 >= times.len() || times[j] - times[j - 1] > 0.1 {
             continue;
@@ -462,41 +464,37 @@ pub fn score(shown: &[(f64, Eye)], trace: &[Sample]) -> Score {
             let (k2, k3) = (k * k, k * k * k);
             v[1] * (2.0 * k3 - 3.0 * k2 + 1.0) + a * (k3 - 2.0 * k2 + k) + v[2] * (3.0 * k2 - 2.0 * k3) + b * (k3 - k2)
         };
-        let (x, y) = (curve(|e| e.x), curve(|e| e.y));
-        truth.push((i, x, y));
-        let err = (p.x - x).hypot(p.y - y) as f64;
-        if speed(j).max(speed(j - 1)) > 60.0 {
-            moving.push(err);
-            // Only between neighbouring frames; a still picture is not drawn again.
-            if t - shown[i - 2].0 < 0.045 {
-                rough.push((p.x - 2.0 * q.x + r.x).hypot(p.y - 2.0 * q.y + r.y) as f64);
-                if let [.., (c, x2, y2), (_, x1, y1), _] = truth[..] {
-                    if c + 2 == i {
-                        real.push((x - 2.0 * x1 + x2).hypot(y - 2.0 * y1 + y2) as f64);
-                    }
-                }
-            }
-        } else {
-            still.push(err);
-            // Still for the last 0.4 s, so that this is tremble and not the end of a movement.
-            if (j - 13..=j).all(|i| speed(i) < 25.0) {
-                tremble.push((p.x - q.x).hypot(p.y - q.y) as f64);
-            }
+        truth.push((i, Eye { x: curve(|e| e.x), y: curve(|e| e.y), z: 0.0 }));
+    }
+    // The delay with which the picture is most like the head.
+    let late = |n: usize| {
+        let (mut k, mut error, mut time) = (0.0, 0.0, 0.0);
+        for (i, e) in truth.iter().filter(|t| t.0 + n < shown.len()) {
+            let (t, p) = shown[i + n];
+            k += 1.0;
+            error += (p.x - e.x).powi(2) as f64 + (p.y - e.y).powi(2) as f64;
+            time += t - shown[*i].0;
         }
-    }
-    let frames = [still.len(), moving.len(), tremble.len()];
-    let at = |v: &mut Vec<f64>, q: f64| {
-        v.sort_by(f64::total_cmp);
-        v.get(((v.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(0.0)
+        (error / f64::max(k, 1.0), 1000.0 * time / f64::max(k, 1.0))
     };
-    Score {
-        tremble: at(&mut tremble, 0.99),
-        moving: [at(&mut moving, 0.5), at(&mut moving, 0.95)],
-        still: [at(&mut still, 0.5), at(&mut still, 0.95)],
-        rough: at(&mut rough, 0.95),
-        real: at(&mut real, 0.95),
-        frames,
-    }
+    let late = (0..60).map(late).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
+    let head: Vec<(f64, Eye)> = truth.iter().map(|(i, e)| (shown[*i].0, *e)).collect();
+    Score { late, shake: shake(shown), head: shake(&head), frames: truth.len() }
+}
+
+/// See `Score::shake`.
+fn shake(way: &[(f64, Eye)]) -> f64 {
+    const N: usize = 15;
+    // Only between neighbouring frames; a still picture is not drawn again.
+    let speed = |w: &[(f64, Eye)]| {
+        let dt = w[1].0 - w[0].0;
+        let k = if (0.004..0.03).contains(&dt) { 1.0 / dt } else { f64::NAN };
+        [(w[1].1.x - w[0].1.x) as f64 * k, (w[1].1.y - w[0].1.y) as f64 * k]
+    };
+    let speeds: Vec<[f64; 2]> = way.windows(2).map(speed).collect();
+    let off = |w: &[[f64; 2]]| [0, 1].map(|i| (w[N / 2][i] - w.iter().map(|v| v[i]).sum::<f64>() / N as f64).powi(2)).iter().sum::<f64>();
+    let all: Vec<f64> = speeds.windows(N).map(off).filter(|v| v.is_finite()).collect();
+    (all.iter().sum::<f64>() / all.len().max(1) as f64).sqrt()
 }
 
 #[cfg(test)]
@@ -517,9 +515,9 @@ mod tests {
     }
 
     /// Runs a head path through a simulated camera; returns (true, shown) x per display frame.
-    fn simulate(path: impl Fn(f64) -> f64, noise: f64, secs: f64) -> Vec<(f64, f64)> {
+    fn simulate(path: impl Fn(f64) -> f64, noise: f64, secs: f64, smooth: f64) -> Vec<(f64, f64)> {
         let (fps, late, display) = (30.0, 0.064, 1.0 / 60.0);
-        let mut m = Head::new(display, Following::default());
+        let mut m = Head::new(display, Following { smooth, ..Default::default() });
         let mut rng = Noise(7);
         let (mut out, mut next) = (vec![], 0.0f64);
         for i in 0..(secs / display) as usize {
@@ -535,44 +533,86 @@ mod tests {
 
     #[test]
     fn still_head_does_not_tremble() {
-        let r = simulate(|_| 30.0, 0.25, 6.0);
-        let tail = &r[180..];
-        let step = tail.windows(2).map(|w| (w[1].1 - w[0].1).abs()).fold(0.0, f64::max);
-        let mean = tail.iter().map(|v| v.1).sum::<f64>() / tail.len() as f64;
-        println!("still: largest step {step:.4} mm, offset {:.3} mm", mean - 30.0);
-        // A pixel of a large 4K monitor is 0.16 mm, and a far scene moves as much as the eye.
-        assert!(step < 0.05, "step {step}");
-        assert!((mean - 30.0).abs() < 0.3);
+        for smooth in [0.0, SMOOTH, 1.0] {
+            let r = simulate(|_| 30.0, 0.25, 12.0, smooth);
+            let tail = &r[400..];
+            let step = tail.windows(2).map(|w| (w[1].1 - w[0].1).abs()).fold(0.0, f64::max);
+            let mean = tail.iter().map(|v| v.1).sum::<f64>() / tail.len() as f64;
+            println!("still, smoothness {smooth}: largest step {step:.4} mm, offset {:.3} mm", mean - 30.0);
+            // A pixel of a large 4K monitor is 0.16 mm; the picture moves by a part of this step,
+            // usually a fifth. Without smoothness the noise of the camera comes through.
+            assert!(step < 0.4 && (smooth < SMOOTH || step < 0.03), "step {step}");
+            assert!((mean - 30.0).abs() < 0.3);
+        }
     }
 
     #[test]
-    fn moving_head_is_followed() {
-        // Leaning 100 mm to each side once every 2.5 seconds.
-        let r = simulate(|t| 100.0 * (t * std::f64::consts::TAU / 2.5).sin(), 0.25, 10.0);
-        let tail = &r[120..];
-        let err = |s: usize| {
-            let n = tail.len() - s;
-            ((0..n).map(|i| (tail[i].0 - tail[i + s].1).powi(2)).sum::<f64>() / n as f64).sqrt()
-        };
-        let lag = (0..12).min_by(|a, b| err(*a).total_cmp(&err(*b))).unwrap();
-        let most = tail.iter().map(|v| v.1.abs()).fold(0.0, f64::max);
-        println!("moving: rms error {:.2} mm, lag {lag} frames, reaches {most:.0} of 100 mm", err(0));
-        assert!(err(0) < 14.0 && lag <= 4 && most < 106.0);
+    fn moving_head_is_followed_later_but_evenly() {
+        // Leaning to each side once every 4 seconds, with the small unsteadiness of a real head.
+        let turn = std::f64::consts::TAU;
+        let path = |t: f64| 100.0 * (t * turn / 4.0).sin() + 1.5 * (t * turn * 2.7).sin() + 0.7 * (t * turn * 4.3).sin();
+        let mut before = 0.0;
+        for (smooth, most_late) in [(0.0, 0.11), (SMOOTH, 0.37), (1.0, 0.7)] {
+            let r = simulate(path, 0.25, 20.0, smooth);
+            let tail = &r[240..];
+            let err = |s: usize| (0..tail.len() - 60).map(|i| (tail[i].0 - tail[i + s].1).powi(2)).sum::<f64>();
+            let late = (0..60).min_by(|a, b| err(*a).total_cmp(&err(*b))).unwrap() as f64 / 60.0;
+            let most = tail.iter().map(|v| v.1.abs()).fold(0.0, f64::max);
+            let way = |f: fn(&(f64, f64)) -> f64| -> Vec<(f64, Eye)> {
+                tail.iter().enumerate().map(|(i, v)| (i as f64 / 60.0, Eye { x: f(v) as f32, y: 0.0, z: 0.0 })).collect()
+            };
+            let (head, picture) = (shake(&way(|v| v.0)), shake(&way(|v| v.1)));
+            println!("moving, smoothness {smooth}: {:.0} ms late, trembles {picture:.1} mm/s, the head {head:.1}, reaches {most:.0} of 100 mm", late * 1000.0);
+            assert!(late > before && late < most_late, "{late}");
+            // Without smoothness the noise of the camera is added to the head's own unsteadiness.
+            assert!(picture < 1.5 * head && (smooth < SMOOTH || picture < 0.3 * head));
+            assert!(most < 103.0);
+            before = late;
+        }
     }
 
     #[test]
     fn a_start_from_rest_is_no_jerk() {
-        // 60 mm to the side within 0.6 s. The picture must not wait and then rush after the head.
+        // 60 mm to the side within 0.6 s. The picture must neither rush nor swing past the end.
         let path = |t: f64| {
             let k = ((t - 3.0) / 0.6).clamp(0.0, 1.0);
             60.0 * k * k * (3.0 - 2.0 * k)
         };
-        let r = simulate(path, 0.0, 6.0);
-        let speed = |f: fn(&(f64, f64)) -> f64| r.windows(2).map(|w| (f(&w[1]) - f(&w[0])).abs() * 60.0).fold(0.0, f64::max);
-        let (head, picture) = (speed(|v| v.0), speed(|v| v.1));
-        let over = r.iter().map(|v| v.1).fold(0.0, f64::max) - 60.0;
-        println!("start: head {head:.0} mm/s, picture {picture:.0} mm/s, {over:.1} mm too far");
-        assert!(picture < 1.35 * head && over < 6.0);
+        for smooth in [0.0, SMOOTH, 1.0] {
+            let r = simulate(path, 0.0, 8.0, smooth);
+            let speed = |f: fn(&(f64, f64)) -> f64| r.windows(2).map(|w| (f(&w[1]) - f(&w[0])).abs() * 60.0).fold(0.0, f64::max);
+            let (head, picture) = (speed(|v| v.0), speed(|v| v.1));
+            let over = r.iter().map(|v| v.1).fold(0.0, f64::max) - 60.0;
+            println!("start, smoothness {smooth}: head {head:.0} mm/s, picture {picture:.0} mm/s, {over:.1} mm too far");
+            assert!(picture < 1.1 * head && over < 0.5);
+            assert!((r[r.len() - 1].1 - 60.0).abs() < 0.5);
+        }
+    }
+
+    #[test]
+    fn mouse_is_followed_as_softly_as_wanted() {
+        // The pointer jumps by 100 mm and stops: how long until the picture is almost there?
+        let run = |smooth: f64| {
+            let mut m = Motion::new(Tuning { smooth, ..Default::default() });
+            let (mut there, mut most) = (f64::MAX, 0f64);
+            for i in 0..600 {
+                let now = i as f64 / 60.0;
+                let k = ((now - 2.0) / 0.3).clamp(0.0, 1.0) as f32;
+                m.measure(Eye { x: 100.0 * k, y: 0.0, z: 600.0 }, now);
+                let x = m.at(now, Eye { x: 0.0, y: 0.0, z: 600.0 }).x as f64;
+                most = most.max(x);
+                if x > 95.0 {
+                    there = there.min(now - 2.0);
+                }
+            }
+            println!("mouse, smoothness {smooth}: there after {there:.2} s, at most {most:.1} of 100 mm");
+            (there, most)
+        };
+        let [quick, usual, soft] = [0.0, SMOOTH, 1.0].map(run);
+        // Without smoothness it is there together with the pointer, which needs 0.3 s itself.
+        assert!(quick.0 < 0.32 && usual.0 < 0.6 && soft.0 > 1.5 * usual.0 && soft.0 < 2.0);
+        // Such a fast pointer makes it swing a little too far with the usual smoothness.
+        assert!(quick.1 < 103.0 && usual.1 < 115.0 && soft.1 < 104.0);
     }
 
     #[test]
@@ -620,33 +660,33 @@ mod tests {
     #[test]
     fn blink_does_not_stop_a_moving_head() {
         // Leaning 100 mm to each side; the eyes close for `n` pictures at different moments.
-        let worst = |n: usize, known: bool| {
-            let path = |t: f64| 100.0 * (t * std::f64::consts::TAU / 2.5).sin();
-            let mut most = 0f64;
-            for start in (90..165).step_by(5) {
-                let mut m = Head::new(1.0 / 60.0, Following::default());
-                for i in 0..400 {
+        // How far is the picture then from where it would be without the blink?
+        let run = |start: usize, n: usize, known: bool| -> Vec<f64> {
+            let mut m = Head::new(1.0 / 60.0, Following::default());
+            (0..400)
+                .map(|i| {
                     let now = i as f64 / 60.0;
                     if i % 2 == 0 {
                         let closed = (start..start + n).contains(&(i / 2));
                         // The picture was taken 64 ms ago.
                         let t = now - 0.064;
-                        m.measure([path(t) as f32 + if closed { 2.0 } else { 0.0 }, 0.0], t, closed && known);
+                        let x = 100.0 * (t * std::f64::consts::TAU / 2.5).sin() + if closed { 2.0 } else { 0.0 };
+                        m.measure([x as f32, 0.0], t, closed && known);
                     }
-                    let x = m.at(now)[0] as f64;
-                    if i > 120 {
-                        most = most.max((x - path(now + 1.0 / 60.0)).abs());
-                    }
-                }
-            }
-            most
+                    m.at(now)[0] as f64
+                })
+                .collect()
         };
-        for n in [0, 4, 6, 12] {
-            println!("blink of {n:2} pictures while moving, largest error {:.1} mm, now {:.1} mm", worst(n, false), worst(n, true));
+        let open = run(0, 0, false);
+        let worst = |n: usize, known: bool| {
+            let off = |start| run(start, n, known).iter().zip(&open).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            (90..165).step_by(5).map(off).fold(0.0, f64::max)
+        };
+        for n in [4, 6, 12] {
+            println!("blink of {n:2} pictures while moving: off by {:.1} mm, now {:.1} mm", worst(n, false), worst(n, true));
         }
-        // The eyes are closed at that moment; what matters is that the error stays bounded,
-        // however long the blink takes.
-        assert!(worst(12, true) < 2.2 * worst(0, false));
+        // What matters is that it stays bounded, however long the blink takes.
+        assert!(worst(6, true) < 5.0 && worst(12, true) < 10.0);
     }
 
     #[test]
@@ -666,5 +706,29 @@ mod tests {
             last = x;
         }
         assert!(last.abs() < 0.5);
+    }
+
+    #[test]
+    fn after_a_pause_the_picture_waits_for_the_camera() {
+        let mut m = Head::new(0.024, Following::default());
+        for i in 0..240 {
+            m.measure([80.0, 10.0], i as f64 / 60.0, false);
+            m.at(i as f64 / 60.0);
+        }
+        // Nothing is drawn for a minute, then the camera takes two seconds to open.
+        for i in 0..120 {
+            let x = m.at(64.0 + i as f64 / 60.0)[0];
+            assert!((x - 80.0).abs() < 1.0, "left its place: {x}");
+        }
+        // The viewer sits elsewhere now: the picture goes there without a jump.
+        let mut last = m.at(66.0)[0];
+        for i in 0..180 {
+            let now = 66.0 + i as f64 / 60.0;
+            m.measure([20.0, 10.0], now, false);
+            let x = m.at(now)[0];
+            assert!((x - last).abs() < 3.0 && x > 19.0);
+            last = x;
+        }
+        assert!((last - 20.0).abs() < 1.0);
     }
 }

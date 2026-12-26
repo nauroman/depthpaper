@@ -1,6 +1,7 @@
-//! The settings window: how far the picture moves with the head, how deep it is, whether all
-//! monitors share one photo, and whether to pause while the PC is busy. Every change shows on the desktop at once, so there is
-//! nothing to confirm. It lives on the window thread, like the tray icon that opens it.
+//! The settings window: how far the picture moves with the head, how deep it is, how softly it
+//! moves, whether all monitors share one photo, and whether to pause while the PC is busy. Every
+//! change shows on the desktop at once, so there is nothing to confirm. It lives on the window
+//! thread, like the tray icon that opens it.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -17,17 +18,19 @@ use windows::core::{HSTRING, PCWSTR, w};
 use crate::desktop::{self, Command};
 use crate::words::say;
 
-/// How the user likes the picture. Shift and depth in percent, see `app::Settings`.
+/// How the user likes the picture. Shift, depth and smoothness in percent, see `app::Settings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taste {
     pub shift: u32,
     pub depth: u32,
+    pub smooth: u32,
     pub one_scene: bool,
     /// Pause while other programs keep the computer busy.
     pub step_back: bool,
 }
 
 const MOST_SHIFT: u32 = 100;
+const MOST_SMOOTH: u32 = 100;
 pub const MOST_DEPTH: u32 = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +38,7 @@ struct Status {
     taste: Taste,
     /// What the button "Defaults" brings back.
     usual: Taste,
-    /// The picture follows the mouse: then only the depth matters.
+    /// The picture follows the mouse: then the shift does not matter.
     mouse: bool,
     monitors: usize,
     /// A scene is being prepared.
@@ -44,7 +47,7 @@ struct Status {
     paused: bool,
 }
 
-const NOTHING: Taste = Taste { shift: 0, depth: 0, one_scene: false, step_back: false };
+const NOTHING: Taste = Taste { shift: 0, depth: 0, smooth: 0, one_scene: false, step_back: false };
 static NOW: Mutex<Status> = Mutex::new(Status { taste: NOTHING, usual: NOTHING, mouse: false, monitors: 1, preparing: false, paused: false });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
@@ -61,6 +64,8 @@ const ONE_SCENE: i32 = 14;
 const STEP_BACK: i32 = 15;
 const NOTE: i32 = 16;
 const DEFAULTS: i32 = 17;
+const SMOOTH_TEXT: i32 = 18;
+const SMOOTH: i32 = 19;
 /// Esc sends this number, Enter the other one.
 const CLOSE: i32 = IDCANCEL.0;
 const ENTER: i32 = IDOK.0;
@@ -109,8 +114,10 @@ fn places(monitors: usize) -> (Vec<(i32, [i32; 4])>, i32) {
         (SHIFT, [left - 8, 38, wide + 16, 32]),
         (DEPTH_TEXT, [left, 84, wide, 20]),
         (DEPTH, [left - 8, 106, wide + 16, 32]),
+        (SMOOTH_TEXT, [left, 152, wide, 20]),
+        (SMOOTH, [left - 8, 174, wide + 16, 32]),
     ];
-    let mut y = 150;
+    let mut y = 218;
     if monitors > 1 {
         all.push((ONE_SCENE, [left, y, wide, 22]));
         y += 28;
@@ -195,6 +202,8 @@ unsafe fn show() -> windows::core::Result<()> {
             (SHIFT, TRACKBAR_CLASSW, "", slider),
             (DEPTH_TEXT, w!("STATIC"), "", plain),
             (DEPTH, TRACKBAR_CLASSW, "", slider),
+            (SMOOTH_TEXT, w!("STATIC"), "", plain),
+            (SMOOTH, TRACKBAR_CLASSW, "", slider),
             (ONE_SCENE, w!("BUTTON"), say("One photo across all monitors", "Одно фото на все мониторы"), tick),
             (STEP_BACK, w!("BUTTON"), say("Pause while other programs keep the PC busy", "Пауза, когда компьютер сильно загружен"), tick),
             (NOTE, w!("STATIC"), "", plain),
@@ -207,7 +216,7 @@ unsafe fn show() -> windows::core::Result<()> {
             let number = Some(HMENU(id as isize as *mut _));
             CreateWindowExW(WINDOW_EX_STYLE(0), class, &HSTRING::from(text), style | WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, Some(h), number, Some(program), None)?;
         }
-        for (id, most) in [(SHIFT, MOST_SHIFT), (DEPTH, MOST_DEPTH)] {
+        for (id, most) in [(SHIFT, MOST_SHIFT), (DEPTH, MOST_DEPTH), (SMOOTH, MOST_SMOOTH)] {
             tell(h, id, TBM_SETRANGE, 0, (most << 16) as isize);
             tell(h, id, TBM_SETTICFREQ, most as usize / 10, 0);
             tell(h, id, TBM_SETPAGESIZE, 0, 10);
@@ -254,6 +263,7 @@ unsafe fn refresh(h: HWND) {
         let s = *NOW.lock().unwrap();
         tell(h, SHIFT, TBM_SETPOS, 1, s.taste.shift as isize);
         tell(h, DEPTH, TBM_SETPOS, 1, s.taste.depth as isize);
+        tell(h, SMOOTH, TBM_SETPOS, 1, s.taste.smooth as isize);
         tell(h, ONE_SCENE, BM_SETCHECK, s.taste.one_scene as usize, 0);
         tell(h, STEP_BACK, BM_SETCHECK, s.taste.step_back as usize, 0);
         for id in [SHIFT_TEXT, SHIFT, ONE_SCENE] {
@@ -266,7 +276,7 @@ unsafe fn refresh(h: HWND) {
         } else if s.preparing {
             say("Preparing the picture, this takes about a minute\u{2026}", "Готовлю картинку, это займёт около минуты\u{2026}")
         } else if s.mouse {
-            say("The picture follows the mouse: only the depth matters.", "Картинка следует за мышью: действует только объём.")
+            say("The picture follows the mouse, so it only turns.", "Картинка следует за мышью, поэтому только поворачивается.")
         } else {
             ""
         };
@@ -278,9 +288,11 @@ unsafe fn refresh(h: HWND) {
 unsafe fn name(h: HWND, t: Taste) {
     let shift = say("How far the picture moves with your head", "Сдвиг картинки вслед за головой");
     let depth = say("Depth: near things against far ones", "Объём: разница ближнего и дальнего");
+    let smooth = say("Smoothness: how softly the picture moves", "Плавность: насколько мягко движется картинка");
     unsafe {
         let _ = SetDlgItemTextW(h, SHIFT_TEXT, &HSTRING::from(format!("{shift}: {} %", t.shift)));
         let _ = SetDlgItemTextW(h, DEPTH_TEXT, &HSTRING::from(format!("{depth}: {} %", t.depth)));
+        let _ = SetDlgItemTextW(h, SMOOTH_TEXT, &HSTRING::from(format!("{smooth}: {} %", t.smooth)));
     }
 }
 
@@ -293,6 +305,7 @@ unsafe fn changed(h: HWND) {
             let taste = Taste {
                 shift: tell(h, SHIFT, TBM_GETPOS, 0, 0) as u32,
                 depth: tell(h, DEPTH, TBM_GETPOS, 0, 0) as u32,
+                smooth: tell(h, SMOOTH, TBM_GETPOS, 0, 0) as u32,
                 one_scene,
                 step_back: tell(h, STEP_BACK, BM_GETCHECK, 0, 0) == 1,
             };

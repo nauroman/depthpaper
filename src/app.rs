@@ -49,6 +49,8 @@ pub struct Settings {
     /// How far the farthest things go along with the head: 0 = not at all, 1 = all the way,
     /// as if they were infinitely far away.
     pub shift: f32,
+    /// How softly the picture moves: 0 = not at all, 1 = floats after the viewer.
+    pub smooth: f32,
     /// Monitors with the same photo are windows into one scene instead of showing it each.
     pub one_scene: bool,
     /// Pause while other programs keep the computer busy.
@@ -61,7 +63,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { follow: Follow::Undecided, camera: String::new(), camera_fov: 78.0, camera_delay: 0.040, depth: 1.0, shift: 0.2, one_scene: false, step_back: true, camera_monitor: 1, side_turn: 0.0 }
+        Self { follow: Follow::Undecided, camera: String::new(), camera_fov: 78.0, camera_delay: 0.040, depth: 1.0, shift: 0.2, smooth: motion::SMOOTH as f32, one_scene: false, step_back: true, camera_monitor: 1, side_turn: 0.0 }
     }
 }
 
@@ -78,7 +80,13 @@ impl Settings {
 
     fn taste(&self) -> Taste {
         let percent = |v: f32, most: u32| ((v * 100.0).round().max(0.0) as u32).min(most);
-        Taste { shift: percent(self.shift, 100), depth: percent(self.depth, options::MOST_DEPTH), one_scene: self.one_scene, step_back: self.step_back }
+        Taste {
+            shift: percent(self.shift, 100),
+            depth: percent(self.depth, options::MOST_DEPTH),
+            smooth: percent(self.smooth, 100),
+            one_scene: self.one_scene,
+            step_back: self.step_back,
+        }
     }
 
     fn save(&self) {
@@ -313,9 +321,10 @@ struct Shared {
     quit: AtomicBool,
     /// The desktop shows a plain colour.
     no_picture: AtomicBool,
-    /// Relief strength and shift (see `Settings`), as bits of an f32.
+    /// Relief strength, shift and smoothness (see `Settings`), as bits of an f32.
     depth: AtomicU32,
     shift: AtomicU32,
+    smooth: AtomicU32,
     /// Measured positions with their times; kept only during timed test runs.
     log: Option<Mutex<Vec<Sample>>>,
 }
@@ -467,6 +476,15 @@ const PATIENCE: f32 = 4.0;
 /// Time to change between following the head and following the mouse, in seconds.
 const CHANGE: f32 = 1.2;
 
+/// The picture does not stop dead when a pause begins: it runs out within this time, in seconds.
+const RUN_OUT: f32 = 0.8;
+
+/// How far something goes in `t` seconds that starts with speed 1 and runs out softly.
+fn run_out(t: f32) -> f32 {
+    let k = (t / RUN_OUT).clamp(0.0, 1.0);
+    RUN_OUT / 3.0 * (1.0 - (1.0 - k).powi(3))
+}
+
 /// Keeps the view inside what the scene can show; the limit is approached softly.
 /// For the relief that follows the mouse; the window has `Look::inside`.
 fn limit(e: Eye, depth: f32) -> Eye {
@@ -579,6 +597,9 @@ fn show(
     // After a pause the picture glides from where it stood to where it belongs.
     let (mut asleep, mut glide): (bool, Option<(Eye, Instant)>) = (false, None);
     let mut shown: Option<(Eye, f32, [u32; 2], f32)> = None;
+    // Speed of the picture in mm/s and when it was drawn; from where and when it runs out.
+    let mut pace = ([0f32; 2], Instant::now());
+    let mut stopping: Option<(Eye, [f32; 2], Instant)> = None;
 
     while !shared.quit.load(Ordering::Relaxed) {
         let delivery = scenes.try_recv();
@@ -614,7 +635,14 @@ fn show(
             std::thread::sleep(Duration::from_millis(30));
             continue;
         };
-        if side.hidden.load(Ordering::Relaxed) {
+        let hidden = side.hidden.load(Ordering::Relaxed);
+        if !hidden {
+            asleep |= stopping.take().is_some();
+        } else if let (None, Some(s)) = (&stopping, &shown) {
+            let speed = if pace.1.elapsed().as_secs_f32() < 0.1 { pace.0 } else { [0.0; 2] };
+            stopping = Some((s.0, speed, Instant::now()));
+        }
+        if hidden && stopping.is_none_or(|s| s.2.elapsed().as_secs_f32() > RUN_OUT) {
             out.frames.break_here();
             waiting = None;
             asleep = true;
@@ -642,6 +670,9 @@ fn show(
         before = Instant::now();
         change += (goal - change).clamp(-step, step);
         let part = change * change * (3.0 - 2.0 * change);
+        let smooth = f32::from_bits(shared.smooth.load(Ordering::Relaxed)).clamp(0.0, 1.0) as f64;
+        side.head.lock().unwrap().following.smooth = smooth;
+        side.mouse.lock().unwrap().tuning.smooth = smooth;
 
         let rest = shared.centre.lock().unwrap().at.map_or(600.0, |c| c.z.clamp(300.0, 1200.0));
         let bits = [&shared.depth, &shared.shift].map(|v| v.load(Ordering::Relaxed));
@@ -676,6 +707,10 @@ fn show(
                 let k = k * k * (3.0 - 2.0 * k);
                 eye = Eye { x: stood.x + (eye.x - stood.x) * k, y: stood.y + (eye.y - stood.y) * k, z: stood.z + (eye.z - stood.z) * k };
             }
+            if let Some((from, speed, since)) = stopping {
+                let t = run_out(since.elapsed().as_secs_f32());
+                eye = Eye { x: from.x + speed[0] * t, y: from.y + speed[1] * t, z: from.z };
+            }
             (now + LEAD, e, eye, from)
         };
 
@@ -704,6 +739,10 @@ fn show(
         s.gpu.queue.present(frame);
         if shown.is_none() {
             desktop::show(view);
+        }
+        if let Some((was, ..)) = shown {
+            let dt = pace.1.elapsed().as_secs_f32().max(1e-3);
+            pace = ([(eye.x - was.x) / dt, (eye.y - was.y) / dt], Instant::now());
         }
         shown = Some((eye, from / eye.z, bits, part));
         out.frames.add();
@@ -834,6 +873,7 @@ pub fn run(o: RunOptions) -> Result<()> {
         no_picture: AtomicBool::new(photos.iter().all(Option::is_none)),
         depth: AtomicU32::new(set.depth.to_bits()),
         shift: AtomicU32::new(set.shift.to_bits()),
+        smooth: AtomicU32::new(set.smooth.to_bits()),
         log: o.seconds.map(|_| Mutex::new(vec![])),
     });
     desktop::set_mouse_mode(by_mouse);
@@ -917,7 +957,7 @@ pub fn run(o: RunOptions) -> Result<()> {
                 }
                 // Many of them come while a slider is dragged.
                 Command::Taste(t) => {
-                    (set.shift, set.depth) = (t.shift as f32 / 100.0, t.depth as f32 / 100.0);
+                    (set.shift, set.depth, set.smooth) = (t.shift as f32 / 100.0, t.depth as f32 / 100.0, t.smooth as f32 / 100.0);
                     (set.one_scene, set.step_back) = (t.one_scene, t.step_back);
                     save = true;
                 }
@@ -935,6 +975,7 @@ pub fn run(o: RunOptions) -> Result<()> {
             set.save();
             shared.depth.store(set.depth.to_bits(), Ordering::Relaxed);
             shared.shift.store(set.shift.to_bits(), Ordering::Relaxed);
+            shared.smooth.store(set.smooth.to_bits(), Ordering::Relaxed);
             shared.step_back.store(set.step_back && !o.demo && !o.window, Ordering::Relaxed);
         }
         let wanted = plan(&photos, set.one_scene);
@@ -1078,9 +1119,7 @@ pub fn run(o: RunOptions) -> Result<()> {
             delay.sort_by(f64::total_cmp);
             let reach = log.iter().fold((0f32, 0f32), |a, s| (a.0.min(s.2.x), a.1.max(s.2.x)));
             eprintln!("from light to eye position: median {:.0} ms, 95% under {:.0} ms", delay[delay.len() / 2], delay[delay.len() * 95 / 100]);
-            eprintln!("head moving: shown position off by {:.1} mm (median), {:.1} mm (95%), unevenness {:.1} mm ({:.1} in the real movement), {} frames", s.moving[0], s.moving[1], s.rough, s.real, s.frames[1]);
-            eprintln!("almost still: {:.1} mm (median), {:.1} mm (95%), {} frames", s.still[0], s.still[1], s.frames[0]);
-            eprintln!("completely still: largest step {:.2} mm, {} frames", s.tremble, s.frames[2]);
+            eprintln!("the picture follows {:.0} ms later, its speed trembles by {:.1} mm/s, that of the head by {:.1}, {} frames", s.late, s.shake, s.head, s.frames);
             eprintln!("head went from {:.0} to {:.0} mm sideways", reach.0, reach.1);
         }
         if let Some(path) = std::env::var_os("DEPTHPAPER_TRACE") {
@@ -1468,9 +1507,9 @@ mod tests {
         let old = r#"{"follow": "camera", "camera": "", "camera_fov": 78.0, "camera_delay": 0.04, "depth": 1.25, "camera_monitor": 2, "side_turn": 0.0}"#;
         let s: Settings = serde_json::from_str(old).unwrap();
         assert_eq!((s.follow, s.camera_monitor), (Follow::Camera, 2));
-        assert_eq!(s.taste(), Taste { shift: 20, depth: 125, one_scene: false, step_back: true });
-        let odd = Settings { shift: -3.0, depth: 99.0, ..s };
-        assert_eq!(odd.taste(), Taste { shift: 0, depth: options::MOST_DEPTH, one_scene: false, step_back: true });
+        assert_eq!(s.taste(), Taste { shift: 20, depth: 125, smooth: 50, one_scene: false, step_back: true });
+        let odd = Settings { shift: -3.0, depth: 99.0, smooth: 7.0, ..s };
+        assert_eq!(odd.taste(), Taste { shift: 0, depth: options::MOST_DEPTH, smooth: 100, one_scene: false, step_back: true });
     }
 
     #[test]
@@ -1517,6 +1556,15 @@ mod tests {
         let e = Eye { x: 100.0 * sin, y: 0.0, z: 640.0 - 100.0 * cos };
         let (e, from) = Seat::new(&home, &right, 50.0).view(e, 640.0);
         assert!(e.x.abs() < 1.0 && (from - e.z - 100.0).abs() < 0.1, "{e:?} {from}");
+    }
+
+    #[test]
+    fn a_pause_lets_the_picture_run_out() {
+        // It goes on at the same speed, only gets slower, and stands when the time is over.
+        let speed = |t: f32| (run_out(t + 0.01) - run_out(t)) / 0.01;
+        assert!((speed(0.0) - 1.0).abs() < 0.03);
+        assert!((0..80).all(|i| speed(i as f32 * 0.01 + 0.01) <= speed(i as f32 * 0.01) + 1e-3));
+        assert_eq!(run_out(RUN_OUT), run_out(60.0));
     }
 
     #[test]
