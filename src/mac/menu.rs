@@ -389,37 +389,55 @@ pub fn start_with_windows(on: bool) {
 /// Shows a short message under the menu bar icon.
 pub fn notify(text: &str) {
     let text = text.to_owned();
-    DispatchQueue::main().exec_async(move || {
-        let mtm = MainThreadMarker::new().expect("the main thread");
-        let Some(ui) = UI.get().map(|ui| ui.get(mtm)) else { return };
-        let Some(button) = ui.item.button(mtm) else { return };
-        if let Some(old) = ui.message.take() {
-            old.close();
+    DispatchQueue::main().exec_async(move || message(text, 20));
+}
+
+/// Whether the icon is up in the menu bar. Right after the start macOS has not put it there yet,
+/// and a message would come out of a corner of the screen.
+fn in_menu_bar(button: &NSView) -> bool {
+    let Some(window) = button.window() else { return false };
+    let Some(screen) = window.screen() else { return false };
+    let (icon, all) = (window.frame(), screen.frame());
+    icon.origin.y > all.origin.y + all.size.height / 2.0
+}
+
+/// `patience`: how often to wait another quarter of a second for the icon.
+fn message(text: String, patience: u32) {
+    let mtm = MainThreadMarker::new().expect("the main thread");
+    let Some(ui) = UI.get().map(|ui| ui.get(mtm)) else { return };
+    let Some(button) = ui.item.button(mtm) else { return };
+    if patience > 0 && !in_menu_bar(&button) {
+        if let Ok(when) = DispatchTime::try_from(Duration::from_millis(250)) {
+            let _ = DispatchQueue::main().after(when, move || message(text, patience - 1));
         }
-        let label = NSTextField::wrappingLabelWithString(&NSString::from_str(&text), mtm);
-        label.setPreferredMaxLayoutWidth(280.0);
-        label.setSelectable(false);
-        let size = label.intrinsicContentSize();
-        let (w, h, edge) = (size.width.min(280.0), size.height, 14.0);
-        label.setFrame(CGRect { origin: CGPoint { x: edge, y: edge }, size: CGSize { width: w, height: h } });
-        let size = CGSize { width: w + 2.0 * edge, height: h + 2.0 * edge };
-        let page = NSView::initWithFrame(NSView::alloc(mtm), CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size });
-        page.addSubview(&label);
-        let content = NSViewController::new(mtm);
-        content.setView(&page);
-        let popover = NSPopover::new(mtm);
-        popover.setContentViewController(Some(&content));
-        popover.setContentSize(size);
-        popover.setBehavior(NSPopoverBehavior::Transient);
-        popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
-        let shown = MainThreadBound::new(popover.clone(), mtm);
-        *ui.message.borrow_mut() = Some(popover);
-        if let Ok(when) = DispatchTime::try_from(Duration::from_secs(12)) {
-            let _ = DispatchQueue::main().after(when, move || {
-                shown.get(MainThreadMarker::new().expect("the main thread")).close();
-            });
-        }
-    });
+        return;
+    }
+    if let Some(old) = ui.message.take() {
+        old.close();
+    }
+    let label = NSTextField::wrappingLabelWithString(&NSString::from_str(&text), mtm);
+    label.setPreferredMaxLayoutWidth(280.0);
+    label.setSelectable(false);
+    let size = label.intrinsicContentSize();
+    let (w, h, edge) = (size.width.min(280.0), size.height, 14.0);
+    label.setFrame(CGRect { origin: CGPoint { x: edge, y: edge }, size: CGSize { width: w, height: h } });
+    let size = CGSize { width: w + 2.0 * edge, height: h + 2.0 * edge };
+    let page = NSView::initWithFrame(NSView::alloc(mtm), CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size });
+    page.addSubview(&label);
+    let content = NSViewController::new(mtm);
+    content.setView(&page);
+    let popover = NSPopover::new(mtm);
+    popover.setContentViewController(Some(&content));
+    popover.setContentSize(size);
+    popover.setBehavior(NSPopoverBehavior::Transient);
+    popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
+    let shown = MainThreadBound::new(popover.clone(), mtm);
+    *ui.message.borrow_mut() = Some(popover);
+    if let Ok(when) = DispatchTime::try_from(Duration::from_secs(12)) {
+        let _ = DispatchQueue::main().after(when, move || {
+            shown.get(MainThreadMarker::new().expect("the main thread")).close();
+        });
+    }
 }
 
 /// Gives the main thread to macOS, which needs it for windows and menus, and does the work on
