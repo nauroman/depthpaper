@@ -51,8 +51,8 @@ photos stay in `~/Library/Application Support/DepthPaper` and `~/Library/Caches/
 
 ### Windows
 
-DepthPaper is on its way to the Microsoft Store, which will also keep it up to date. Until then you
-can [build it yourself](#build-it-yourself).
+Get it free [from the Microsoft Store](https://apps.microsoft.com/detail/9PCT0KV8XMG7), which also keeps it up to
+date. Or [build it yourself](#build-it-yourself).
 
 You need 64-bit Windows 11, or Windows 10 version 2004 or later. A graphics card with DirectX 12 and
 16 GB of memory are recommended. A new photo takes about a minute on a fast PC, and took about five
