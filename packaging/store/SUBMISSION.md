@@ -1,8 +1,9 @@
 # Microsoft Store submission: DepthPaper
 
 Everything to paste into Partner Center. `check-listing.py` checks the lengths of the fields,
-`make-pictures.py` draws the pictures. This file describes 1.1.1.
-1.0.0 was withdrawn before it became public.
+`make-pictures.py` draws the pictures. This file describes 1.1.2,
+the first update. The first public version is 1.1.1 (submitted 2026-12-26); 1.0.0 and 1.1.0 were
+withdrawn before they became public.
 
 ## 1. Product (reserved 2026-12-24)
 
@@ -78,7 +79,7 @@ PRIVATE
 • DepthPaper never connects to the internet. No account, no analytics, no advertising.
 
 GOOD TO KNOW
-• A new photo takes about a minute to prepare on a fast PC with a graphics card, and several minutes on a PC without one. After that it opens within seconds.
+• A new photo takes about a minute to prepare on a fast PC with a graphics card, and several minutes on a PC without one. A card on the desktop shows how long it still takes. After that the photo opens within seconds.
 • The depth comes from movement: both eyes see the same picture, so you don't need 3D glasses.
 • It follows one viewer, the nearest one.
 • What was hidden in the photo is painted by an AI model on your PC, so some edges may look odd, especially around thin things such as wires. If it paints something it shouldn't, tell us: github.com/nauroman/depthpaper/issues
@@ -87,10 +88,9 @@ GOOD TO KNOW
 DepthPaper is free and open source: github.com/nauroman/depthpaper
 
 **What's new in this version** (≤ 1500)
-• The picture follows your head more smoothly, without jerks.
-• New in the settings: Smoothness, from following you at once to floating softly after you.
-• The settings window is dark when you use dark mode in Windows.
-• The menu is shorter: the depth is now only in the settings.
+• While DepthPaper prepares a photo, a small card on the desktop shows how far it is and how long it still takes.
+• A message tells you when your first picture is ready.
+• After preparing a photo, DepthPaper gives the memory it needed back to your PC.
 
 **Product features** (≤ 20, each ≤ 200)
 - Gives the wallpaper you already have real depth
@@ -159,7 +159,7 @@ DepthPaper превращает обои в окно. Сдвиньте голо�
 • DepthPaper не подключается к интернету. Без учётной записи, аналитики и рекламы.
 
 ПОЛЕЗНО ЗНАТЬ
-• На быстром компьютере с видеокартой новая фотография готовится около минуты, без видеокарты несколько минут. Потом она открывается за секунды.
+• На быстром компьютере с видеокартой новая фотография готовится около минуты, без видеокарты несколько минут. Сколько осталось, видно на рабочем столе. Потом фотография открывается за секунды.
 • Глубина возникает от движения: оба глаза видят одну картинку, поэтому 3D-очки не нужны.
 • DepthPaper следит за одним зрителем, самым близким.
 • Скрытое на фотографии дорисовывает нейросеть на вашем компьютере, поэтому некоторые края могут выглядеть странно, особенно у тонких предметов вроде проводов. Если она нарисовала что-то неподходящее, напишите нам: github.com/nauroman/depthpaper/issues
@@ -168,10 +168,9 @@ DepthPaper превращает обои в окно. Сдвиньте голо�
 DepthPaper бесплатен, исходный код открыт: github.com/nauroman/depthpaper
 
 **Что нового в этой версии** (≤ 1500)
-• Картинка следует за головой плавнее, без рывков.
-• В настройках появилась плавность: от движения сразу за вами до мягкого скольжения следом.
-• Окно настроек тёмное, если в Windows выбран тёмный режим.
-• Меню стало короче: объём теперь задаётся только в настройках.
+• Пока DepthPaper готовит фотографию, небольшая карточка на рабочем столе показывает, сколько уже сделано и сколько осталось ждать.
+• Когда первая картинка готова, приходит сообщение.
+• Подготовив фотографию, DepthPaper возвращает компьютеру занятую для этого память.
 
 **Функции продукта** (≤ 20, каждая ≤ 200)
 - Придаёт глубину обоям, которые у вас уже есть
@@ -203,7 +202,7 @@ DepthPaper is an open-source, full-trust Win32 app (Rust, Direct3D 12) packaged 
 How to test (no webcam, account or internet connection is needed):
 1. The desktop needs a picture as wallpaper, such as the Windows default one. On a plain-colour desktop DepthPaper only shows its menu and waits for a picture.
 2. Launch DepthPaper from Start. It asks one question: choose "Follow the mouse pointer".
-3. Wait while it prepares the wallpaper. The first line of the menu says "preparing your picture". This runs neural networks on the PC and is done once per picture: about a minute with a graphics card, about 5 minutes on 4 processor cores without one, longer on a slow virtual machine. The app is not frozen during this time; the ordinary wallpaper stays visible.
+3. Wait while it prepares the wallpaper. A card at the bottom of the desktop (Win+D) shows the percentage and the time left, and so does the first line of the menu: "preparing your picture, 40 %". This runs neural networks on the PC and is done once per picture: about a minute with a graphics card, about 5 minutes on 4 processor cores without one, longer on a slow virtual machine. The app is not frozen during this time; the ordinary wallpaper stays visible.
 4. The menu then says "following the mouse". Show the desktop (Win+D) and move the mouse slowly from side to side: near things in the picture move more than far ones. "Settings..." opens a window with sliders for how deep the picture is and how softly it moves.
    If the menu says "paused, the PC is busy", other programs have used 85 % or more of the processor or the graphics card for 5 seconds: the picture goes on when they are done. "Settings..." has a box to switch this off.
 5. With a webcam: choose "Follow My Head (Camera)" in the menu and allow the camera when Windows asks. Sit in front of it, show the desktop and move your head to the side. If the camera is not allowed or missing, the menu says so and the picture follows the mouse.
