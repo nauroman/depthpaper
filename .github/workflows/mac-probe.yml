@@ -1,0 +1,37 @@
+# Temporary: finds out why pictures stay empty on GitHub's Macs. Goes away with the answer.
+name: Mac probe
+on:
+  push:
+    branches: [mac]
+permissions:
+  contents: read
+concurrency:
+  group: mac-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string; system_profiler SPDisplaysDataType
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cargo test --locked --bin depthpaper-engine --no-run 2>&1 | tail -3
+      - name: Which part of the drawing works
+        run: |
+          set +e
+          test=$(ls -t target/debug/deps/depthpaper_engine-* target/debug/build/depthpaper/*/out/depthpaper_engine-* 2>/dev/null | grep -v '\.' | head -1)
+          echo "$test"
+          probe() { "$test" probe --nocapture --test-threads 1 2>&1 | grep -v '^running\|^test \|^$'; }
+          for k in clear plain sample skip once small full unbounded nochecks; do PROBE=$k probe; done
+          echo '== with the checks of Metal'
+          PROBE=full MTL_DEBUG_LAYER=1 probe
+          PROBE=full MTL_SHADER_VALIDATION=1 probe
+      - name: What macOS says about it
+        run: |
+          log show --last 6m --style compact --predicate 'eventMessage CONTAINS[c] "command buffer" OR eventMessage CONTAINS[c] "GPU Hang" OR eventMessage CONTAINS[c] "GPU Timeout" OR sender CONTAINS "Paravirt" OR subsystem CONTAINS "com.apple.Metal"' 2>/dev/null | cut -c1-400 | sort -u -k4 | head -80
+      - name: Translated shader
+        run: |
+          test=$(ls -t target/debug/deps/depthpaper_engine-* target/debug/build/depthpaper/*/out/depthpaper_engine-* 2>/dev/null | grep -v '\.' | head -1)
+          PROBE=source "$test" probe --nocapture 2>&1 | head -500

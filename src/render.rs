@@ -154,6 +154,10 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat, scene: &Baked) -> Self {
+        Self::with(gpu, format, scene, gpu.device.create_shader_module(wgpu::include_wgsl!("shader.wgsl")))
+    }
+
+    fn with(gpu: &Gpu, format: wgpu::TextureFormat, scene: &Baked, module: wgpu::ShaderModule) -> Self {
         let dev = &gpu.device;
         let tex = |data: &[u8], format| {
             dev.create_texture_with_data(
@@ -190,7 +194,6 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let module = dev.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
         let pipeline = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("window view"),
             layout: None,
@@ -367,6 +370,126 @@ mod tests {
     /// Where the line of sight through a point of the screen meets the photo, on one axis.
     fn seen(look: &Look, p: f32, eye: f32, z: f32, w: f32) -> f32 {
         p + w * ((p - eye) * look.rest / z - p)
+    }
+
+    /// A photo of 1024x768 with a colour of its own at every place and a near disc in the middle.
+    fn picture() -> Baked {
+        let (w, h, mx, my) = (1168u32, 864u32, 72u32, 48u32);
+        let near = |x: u32, y: u32| if (x as f32 - 584.0).hypot(y as f32 - 432.0) < 200.0 { 1.0f32 } else { 0.0 };
+        let all = || (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
+        let colour = |blue: u8| all().flat_map(|(x, y)| [(x * 255 / w) as u8, (y * 255 / h) as u8, blue, 0]).collect::<Vec<u8>>();
+        Baked {
+            w,
+            h,
+            margin_x: mx,
+            margin_y: my,
+            front: colour(60),
+            back: colour(200),
+            front_near: all().flat_map(|(x, y)| half::f16::from_f32(near(x, y)).to_le_bytes()).collect(),
+            back_near: vec![0; (w * h * 2) as usize],
+        }
+    }
+
+    /// Temporary: finds out which part of the drawing a Mac cannot do.
+    #[test]
+    fn probe() {
+        struct Out;
+        impl log::Log for Out {
+            fn enabled(&self, _: &log::Metadata) -> bool { true }
+            fn log(&self, r: &log::Record) {
+                if r.level() <= log::Level::Info || r.args().to_string().contains("Naga generated") { eprintln!("[{}] {}", r.level(), r.args()) }
+            }
+            fn flush(&self) {}
+        }
+        let Ok(kind) = std::env::var("PROBE") else { return };
+        if kind == "source" {
+            let _ = log::set_logger(&Out);
+            log::set_max_level(log::LevelFilter::Debug);
+        }
+        let t = std::time::Instant::now();
+        let gpu = Gpu::new(instance(), None).unwrap();
+        let info = gpu.adapter.get_info();
+        let size = if kind == "small" { (64, 64) } else { (1024, 768) };
+        let target = Offscreen::new(&gpu, size.0, size.1);
+        let full = include_str!("shader.wgsl").to_owned();
+        let cut = full.find("@fragment").unwrap();
+        let used = "0.0 * (textureLoad(front_near, texel(p), 0).r + textureLoad(back_near, texel(p), 0).r + sample_back(p).r + sample_sharp(p).r)";
+        let body = |b: &str| format!("{}@fragment\nfn fs(i: VsOut) -> @location(0) vec4<f32> {{\n    let p = (i.uv - 0.5) * view.screen.xy;\n{b}\n}}\n", &full[..cut]);
+        let source = match &kind[..] {
+            "plain" => body(&format!("    return vec4<f32>(0.2, 0.5, 0.8, 1.0) + {used};")),
+            "sample" => body(&format!("    return vec4<f32>(sample_sharp(p).rgb, 1.0) + {used};")),
+            "skip" => body("    if (view.eye.z > 1.0) { return vec4<f32>(0.2, 0.5, 0.8, 1.0); }\n    return vec4<f32>(trace(p).color, 1.0);"),
+            "once" => body("    return vec4<f32>(trace(p).color, 1.0);"),
+            _ => full.clone(),
+        };
+        let mut checks = wgpu::ShaderRuntimeChecks::checked();
+        match &kind[..] {
+            "unbounded" => checks.force_loop_bounding = false,
+            "nochecks" => checks = wgpu::ShaderRuntimeChecks::unchecked(),
+            _ => {}
+        }
+        let module = unsafe {
+            gpu.device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(source.into()) }, checks)
+        };
+        let r = Renderer::with(&gpu, Offscreen::FORMAT, &picture(), module);
+        wait(&gpu).unwrap();
+        println!("PROBE {kind}: {} {:?} {}, ready after {:.2} s", info.name, info.device_type, info.driver_info, t.elapsed().as_secs_f32());
+        let look = Look::relief([600.0, 450.0], 1.0);
+        for x in [0.0, 0.0, 60.0, -120.0] {
+            if kind == "rest" && x != 0.0 { continue }
+            let t = std::time::Instant::now();
+            if kind == "clear" {
+                let mut enc = gpu.device.create_command_encoder(&Default::default());
+                enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target.view(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::GREEN), store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                });
+                gpu.queue.submit([enc.finish()]);
+            } else {
+                r.draw(&gpu, target.view(), &look, Eye { x, y: 0.0, z: 600.0 });
+            }
+            wait(&gpu).unwrap();
+            let drawn = t.elapsed().as_secs_f32();
+            let i = target.read(&gpu).unwrap();
+            let at = |x: u32, y: u32| i.get_pixel(x * size.0 / 100, y * size.1 / 100).0;
+            println!("PROBE {kind}: eye {x}: drawn {:.3} s, read {:.3} s, corner {:?} middle {:?} right {:?}", drawn, t.elapsed().as_secs_f32() - drawn, at(5, 5), at(50, 50), at(95, 60));
+        }
+    }
+
+    #[test]
+    fn the_photo_is_really_drawn() {
+        // Without a graphics card there is nothing to test, except on a Mac: every one has it.
+        let gpu = match Gpu::new(instance(), None) {
+            Ok(g) => g,
+            Err(e) if !cfg!(target_os = "macos") => return eprintln!("skipped: {e}"),
+            Err(e) => panic!("{e}"),
+        };
+        let photo = picture();
+        let r = Renderer::new(&gpu, Offscreen::FORMAT, &photo);
+        let target = Offscreen::new(&gpu, 1024, 768);
+        let look = Look::relief([600.0, 450.0], 1.0);
+        let view = |x: f32| {
+            r.draw(&gpu, target.view(), &look, Eye { x, y: 0.0, z: 600.0 });
+            target.read(&gpu).unwrap()
+        };
+        // From the usual place it is the photo itself.
+        let rest = view(0.0);
+        for (x, y) in [(10, 10), (512, 384), (1000, 40), (300, 700)] {
+            let (now, was) = (rest.get_pixel(x, y).0, ((y + photo.margin_y) * photo.w + x + photo.margin_x) as usize * 4);
+            for c in 0..3 {
+                assert!(now[c].abs_diff(photo.front[was + c]) <= 2, "{x}, {y}: {now:?} instead of {:?}", &photo.front[was..was + 3]);
+            }
+        }
+        // From the side the disc uncovers the background beside it.
+        let side = view(-120.0);
+        assert!(rest.pixels().all(|p| p.0[2] < 100));
+        let uncovered = side.pixels().filter(|p| p.0[2] > 150).count();
+        assert!((1000..100_000).contains(&uncovered), "{uncovered} pixels of the background");
     }
 
     #[test]
