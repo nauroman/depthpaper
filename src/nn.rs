@@ -45,6 +45,14 @@ pub fn ready() -> bool {
     true
 }
 
+/// How much of them has been downloaded, while some are missing.
+pub fn percent() -> Option<u8> {
+    #[cfg(target_os = "macos")]
+    return crate::fetch::percent();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// ONNX Runtime itself.
 fn library() -> PathBuf {
     #[cfg(target_os = "macos")]

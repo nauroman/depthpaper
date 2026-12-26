@@ -12,16 +12,16 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSControlStateValueOff, NSControlStateValueOn,
-    NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPopover, NSPopoverBehavior, NSScreen,
-    NSStatusBar, NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView, NSViewController, NSWorkspace,
+    NSAccessibility, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSCellImagePosition, NSControlStateValueOff,
+    NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPopover, NSPopoverBehavior,
+    NSScreen, NSStatusBar, NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView, NSViewController, NSWorkspace,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSRectEdge, NSSize, NSString, NSURL, ns_string};
 use objc2_uniform_type_identifiers::UTTypeImage;
 
 use crate::words::say;
-use crate::{autostart, desktop, fetch, options, place, updater};
+use crate::{autostart, desktop, fetch, options, place, progress, updater};
 
 const WEBSITE: &str = "https://nauroman.github.io/depthpaper/";
 const PRIVACY: &str = "https://nauroman.github.io/depthpaper/privacy.html";
@@ -44,6 +44,9 @@ pub enum Command {
 static COMMANDS: Mutex<Option<mpsc::Sender<Command>>> = Mutex::new(None);
 static MOUSE_MODE: AtomicBool = AtomicBool::new(false);
 static STATE: AtomicU8 = AtomicU8::new(State::Preparing as u8);
+/// How far the photo is that is being prepared, in percent; `NO_WORK`: none is.
+static PERCENT: AtomicU8 = AtomicU8::new(NO_WORK);
+const NO_WORK: u8 = u8::MAX;
 
 /// From now on the menu sends its commands here.
 pub fn listen() -> mpsc::Receiver<Command> {
@@ -99,8 +102,13 @@ impl State {
         if let (State::Preparing, Some(p)) = (self, fetch::percent()) {
             return format!("{} {p} %", say("downloading the neural networks,", "загружаю нейросети,"));
         }
+        let preparing = say("preparing your picture", "готовлю картинку");
+        let percent = PERCENT.load(Ordering::Relaxed);
+        if percent != NO_WORK {
+            return format!("{preparing}, {percent} %");
+        }
         match self {
-            State::Preparing => say("preparing your picture", "готовлю картинку"),
+            State::Preparing => preparing,
             State::Camera => say("following your head", "следую за головой"),
             State::Mouse => say("following the mouse", "следую за мышью"),
             State::NoCamera => say("no camera, following the mouse", "нет камеры, следую за мышью"),
@@ -113,13 +121,20 @@ impl State {
     }
 }
 
-/// Tells the menu bar icon what is going on.
+/// Tells the menu bar icon what is going on. While a photo is being prepared, the percentage
+/// stands next to the icon, where it can be seen also when windows cover the desktop.
 pub fn set_state(state: State) {
-    if STATE.swap(state as u8, Ordering::Relaxed) != state as u8 {
+    let percent = progress::now().map_or(NO_WORK, |p| p.percent);
+    let news = PERCENT.swap(percent, Ordering::Relaxed) != percent;
+    if STATE.swap(state as u8, Ordering::Relaxed) != state as u8 || news {
         DispatchQueue::main().exec_async(|| {
             let mtm = MainThreadMarker::new().expect("the main thread");
             if let Some(button) = UI.get().and_then(|ui| ui.get(mtm).item.button(mtm)) {
                 button.setToolTip(Some(&NSString::from_str(&format!("DepthPaper \u{2014} {}", State::now().text()))));
+                if button.image().is_some() {
+                    let percent = Some(PERCENT.load(Ordering::Relaxed)).filter(|p| *p != NO_WORK);
+                    button.setTitle(&NSString::from_str(&percent.map_or(String::new(), |p| format!("{p} %"))));
+                }
             }
         });
     }
@@ -207,7 +222,10 @@ impl Delegate {
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
             match icon() {
-                Some(i) => button.setImage(Some(&i)),
+                Some(i) => {
+                    button.setImage(Some(&i));
+                    button.setImagePosition(NSCellImagePosition::ImageLeft);
+                }
                 None => button.setTitle(ns_string!("DP")),
             }
             button.setAccessibilityLabel(Some(ns_string!("DepthPaper")));

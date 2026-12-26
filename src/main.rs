@@ -6,6 +6,8 @@ mod autostart;
 mod bake;
 #[cfg_attr(target_os = "macos", path = "mac/camera.rs")]
 mod camera;
+#[cfg_attr(target_os = "macos", path = "mac/card.rs")]
+mod card;
 #[cfg_attr(target_os = "macos", path = "mac/desktop.rs")]
 mod desktop;
 mod face;
@@ -28,6 +30,7 @@ mod options;
 mod photo;
 #[cfg_attr(target_os = "macos", path = "mac/place.rs")]
 mod place;
+mod progress;
 mod render;
 mod scene;
 #[cfg(target_os = "macos")]
@@ -160,6 +163,15 @@ fn work(args: Vec<String>) -> Result<()> {
             let debug = a.value("--debug")?.map(PathBuf::from);
             let photo = a.next().context("which photo?")?;
             let t = Instant::now();
+            // Ends with the program.
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    if let Some(p) = progress::now() {
+                        eprintln!("  {:.0} s: {}", t.elapsed().as_secs_f32(), p.note().line);
+                    }
+                }
+            });
             bake::open(Path::new(&photo), o, true, debug.as_deref())?;
             println!("scene ready in {:.1} s", t.elapsed().as_secs_f32());
         }

@@ -27,7 +27,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, PWSTR, w};
 
 use crate::again;
+use crate::card;
 use crate::options;
+use crate::progress;
 use crate::words::say;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -198,6 +200,9 @@ static TRAY_OWNER: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static MOUSE_MODE: AtomicBool = AtomicBool::new(false);
 static STATE: AtomicU8 = AtomicU8::new(State::Preparing as u8);
+/// How far the photo is that is being prepared, in percent; `NO_WORK`: none is.
+static PERCENT: AtomicU8 = AtomicU8::new(NO_WORK);
+const NO_WORK: u8 = u8::MAX;
 /// Windows closes the program: for an update from the Store or because the user signs out.
 static CLOSED: AtomicBool = AtomicBool::new(false);
 /// Windows has blanked the screens to save energy.
@@ -208,6 +213,8 @@ const TRAY: u32 = WM_APP + 1;
 const QUIT: u32 = again::QUIT;
 /// Posted by a second copy that found this one running.
 const HELLO: u32 = WM_APP + 3;
+/// The cards on the desktop have changed.
+const CARDS: u32 = WM_APP + 4;
 const VIEW_CLASS: PCWSTR = w!("DepthPaper.view");
 
 const WEBSITE: PCWSTR = w!("https://nauroman.github.io/depthpaper/");
@@ -255,7 +262,15 @@ impl State {
         Self::ALL[STATE.load(Ordering::Relaxed) as usize]
     }
 
-    fn text(self) -> &'static str {
+    fn text(self) -> String {
+        let percent = PERCENT.load(Ordering::Relaxed);
+        if percent != NO_WORK {
+            return format!("{}, {percent} %", State::Preparing.name());
+        }
+        self.name().into()
+    }
+
+    fn name(self) -> &'static str {
         match self {
             State::Preparing => say("preparing your picture", "готовлю картинку"),
             State::Camera => say("following your head", "следую за головой"),
@@ -271,7 +286,9 @@ impl State {
 
 /// Tells the tray icon what is going on.
 pub fn set_state(state: State) {
-    if STATE.swap(state as u8, Ordering::Relaxed) != state as u8 {
+    let percent = progress::now().map_or(NO_WORK, |p| p.percent);
+    let news = PERCENT.swap(percent, Ordering::Relaxed) != percent;
+    if STATE.swap(state as u8, Ordering::Relaxed) != state as u8 || news {
         let t = TRAY_OWNER.load(Ordering::Relaxed);
         if t != 0 {
             unsafe {
@@ -332,6 +349,10 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     "DepthPaper is already running. Click this icon near the clock for its menu.",
                     "DepthPaper уже работает. Меню открывается щелчком по этому значку возле часов.",
                 ));
+                LRESULT(0)
+            }
+            CARDS => {
+                card::refresh();
                 LRESULT(0)
             }
             // The answer to WM_QUERYENDSESSION is yes by default.
@@ -743,6 +764,31 @@ pub fn start(monitors: Vec<Monitor>, wallpaper: bool) -> Result<Host> {
     let views = wait.recv().context("the window thread stopped")??;
     let place = views.first().context("no monitor")?.1;
     Ok(Host { views: views.into_iter().map(|v| v.0).collect(), place, commands })
+}
+
+/// Lets the window thread look at the cards again.
+pub fn refresh_cards() {
+    let t = TRAY_OWNER.load(Ordering::Relaxed);
+    if t != 0 {
+        unsafe { _ = PostMessageW(Some(HWND(t as *mut _)), CARDS, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// A window without a frame that lies above our pictures and below the icons. `at` in pixels of
+/// the whole desktop.
+pub unsafe fn child_of_the_desktop(class: PCWSTR, at: &RECT, program: HINSTANCE) -> Result<HWND> {
+    unsafe {
+        let d = find_desktop()?;
+        let mut corner = [POINT { x: at.left, y: at.top }];
+        MapWindowPoints(None, Some(d.parent), &mut corner);
+        let ex = WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let (w, h) = (at.right - at.left, at.bottom - at.top);
+        let window = CreateWindowExW(ex, class, w!("DepthPaper"), WS_CHILD, corner[0].x, corner[0].y, w, h, Some(d.parent), None, Some(program), None)
+            .context("Explorer refused the window")?;
+        SetLayeredWindowAttributes(window, COLORREF(0), 240, LWA_ALPHA)?;
+        SetWindowPos(window, Some(d.icons.unwrap_or(HWND_TOP)), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)?;
+        Ok(window)
+    }
 }
 
 /// Removes the tray icon. Windows closes the picture windows together with the process.

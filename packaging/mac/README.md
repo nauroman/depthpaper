@@ -68,6 +68,7 @@ Everything about the picture is shared with Windows: depth, hidden background, d
 |---|---|
 | `desktop.rs` | a window one level above the wallpaper and below the icons, on every Space; tells whether anybody can see it |
 | `menu.rs` | menu bar icon, messages, the main thread, start again after a failure |
+| `card.rs` | the card on the desktop that shows how far a photo is |
 | `camera.rs` | camera through AVFoundation; the Mac's own camera first, an iPhone last, Center Stage off |
 | `options.rs` | the settings window |
 | `meter.rs` | how busy other programs keep the processor and the graphics chip; the latter from the `AppUsage` the driver notes for each program |

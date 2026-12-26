@@ -8,6 +8,7 @@ use half::f16;
 use sha2::{Digest, Sha256};
 
 use crate::place;
+use crate::progress;
 use crate::scene::{self, BuildOptions, Scene};
 
 pub struct Baked {
@@ -111,6 +112,7 @@ pub fn open(photo: &Path, o: BuildOptions, rebuild: bool, debug: Option<&Path>) 
         }
     }
     eprintln!("building 3D scene from {}", photo.display());
+    let _counting = progress::begin();
     let b = Baked::from_scene(&scene::build(photo, o, debug)?);
     std::fs::create_dir_all(path.parent().unwrap())?;
     b.save(&path)?;

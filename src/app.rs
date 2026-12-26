@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::again::{self, RELAUNCHED};
 use crate::bake::{self, Baked};
 use crate::camera::{self, Camera};
+use crate::card;
 use crate::desktop::{self, Command, Monitor, RECT, State, View};
 use crate::face::{FaceTracker, Locator};
 use crate::load::Strain;
@@ -19,6 +20,7 @@ use crate::motion::{self, Clock, Following, Head, Motion, Sample, Tuning};
 use crate::nn;
 use crate::options::{self, Taste};
 use crate::place;
+use crate::progress::{self, Note};
 use crate::render::{self, Eye, Gpu, Look, Renderer};
 use crate::scene::BuildOptions;
 use crate::welcome;
@@ -301,6 +303,8 @@ struct Side {
     /// The newest order for this monitor and the newest answered one, see `Delivery`.
     ordered: AtomicU32,
     answered: AtomicU32,
+    /// What is ordered: two monitors may wait for the same scene.
+    job: Mutex<String>,
 }
 
 struct Shared {
@@ -323,6 +327,8 @@ struct Shared {
     quit: AtomicBool,
     /// The desktop shows a plain colour.
     no_picture: AtomicBool,
+    /// The scene that is being prepared, see `Side::job`.
+    building: Mutex<String>,
     /// Relief strength, shift and smoothness (see `Settings`), as bits of an f32.
     depth: AtomicU32,
     shift: AtomicU32,
@@ -334,6 +340,25 @@ struct Shared {
 impl Shared {
     fn now(&self) -> f64 {
         self.clock.elapsed().as_secs_f64()
+    }
+
+    fn waits(&self, s: &Side) -> bool {
+        s.answered.load(Ordering::Relaxed) != s.ordered.load(Ordering::Relaxed)
+    }
+
+    /// What the desktop tells while a photo is being prepared.
+    fn cards(&self) -> Vec<(Monitor, Note)> {
+        let (progress, coming) = (progress::now(), if nn::ready() { None } else { nn::percent() });
+        if progress.is_none() && coming.is_none() {
+            return vec![];
+        }
+        let building = self.building.lock().unwrap();
+        let note = |s: &Side| match (progress, coming) {
+            (Some(p), _) if *s.job.lock().unwrap() == *building => p.note(),
+            (None, Some(percent)) => progress::downloading(percent),
+            _ => progress::next_in_line(),
+        };
+        self.sides.iter().filter(|s| self.waits(s)).map(|s| (s.monitor, note(s))).collect()
     }
 
     fn state(&self) -> State {
@@ -567,6 +592,9 @@ impl Screen {
 fn load(shared: &Arc<Shared>, i: usize, photo: PathBuf, pane: Pane, turn: u32, tx: mpsc::Sender<Delivery>) {
     // One after the other: monitors with the same photo then share one finished scene.
     static BUSY: Mutex<()> = Mutex::new(());
+    let options = pane.options(&photo);
+    let job = format!("{} {options:?}", photo.display());
+    *shared.sides[i].job.lock().unwrap() = job.clone();
     shared.sides[i].ordered.store(turn, Ordering::Relaxed);
     let shared = shared.clone();
     std::thread::spawn(move || {
@@ -577,7 +605,8 @@ fn load(shared: &Arc<Shared>, i: usize, photo: PathBuf, pane: Pane, turn: u32, t
         if shared.sides[i].ordered.load(Ordering::Relaxed) != turn {
             return;
         }
-        let scene = bake::open(&photo, pane.options(&photo), false, None);
+        *shared.building.lock().unwrap() = job;
+        let scene = bake::open(&photo, options, false, None);
         let _ = tx.send(Delivery { turn, pane, scene });
     });
 }
@@ -870,6 +899,7 @@ pub fn run(o: RunOptions) -> Result<()> {
             ready: AtomicBool::new(false),
             ordered: AtomicU32::new(0),
             answered: AtomicU32::new(0),
+            job: Mutex::new(String::new()),
         })
         .collect();
     for (i, s) in sides.iter().enumerate() {
@@ -895,6 +925,7 @@ pub fn run(o: RunOptions) -> Result<()> {
         faces: AtomicU32::new(0),
         quit: AtomicBool::new(false),
         no_picture: AtomicBool::new(photos.iter().all(Option::is_none)),
+        building: Mutex::new(String::new()),
         depth: AtomicU32::new(set.depth.to_bits()),
         shift: AtomicU32::new(set.shift.to_bits()),
         smooth: AtomicU32::new(set.smooth.to_bits()),
@@ -961,7 +992,8 @@ pub fn run(o: RunOptions) -> Result<()> {
     }
 
     let started = Instant::now();
-    let mut announced = false;
+    // `waited`: the user knows that a photo is being prepared, but not yet that it is ready.
+    let (mut announced, mut waited) = (false, false);
     let (mut relaunch, mut stopped) = (false, false);
     let (mut soon, mut later) = (Instant::now(), Instant::now());
     let mut watch = Watch::new(places(&all), started);
@@ -1017,7 +1049,24 @@ pub fn run(o: RunOptions) -> Result<()> {
             break;
         }
         desktop::set_state(shared.state());
-        let preparing = shared.sides.iter().any(|s| s.answered.load(Ordering::Relaxed) != s.ordered.load(Ordering::Relaxed));
+        let preparing = shared.sides.iter().any(|s| shared.waits(s));
+        if !o.window {
+            card::show(shared.cards());
+        }
+        if announced && waited && !preparing && shared.sides.iter().any(|s| s.ready.load(Ordering::Relaxed)) {
+            waited = false;
+            desktop::notify(if shared.mouse.load(Ordering::Relaxed) {
+                say(
+                    "Ready: your wallpaper has depth now. Look at the desktop and move the mouse.",
+                    "Готово: у обоев появилась глубина. Посмотрите на рабочий стол и подвигайте мышью.",
+                )
+            } else {
+                say(
+                    "Ready: your wallpaper has depth now. Look at the desktop and move your head a little.",
+                    "Готово: у обоев появилась глубина. Посмотрите на рабочий стол и слегка подвигайте головой.",
+                )
+            });
+        }
         options::set_state(shared.mouse.load(Ordering::Relaxed), preparing, shared.stepped_back.load(Ordering::Relaxed));
         relaunch |= host.views.iter().any(|v| !v.alive());
         let ended = threads.iter().any(|t| t.is_finished());
@@ -1038,19 +1087,19 @@ pub fn run(o: RunOptions) -> Result<()> {
             });
             announced = true;
         }
-        if !announced && nn::ready() && started.elapsed().as_secs() >= 2 && shared.sides.iter().any(|s| !s.ready.load(Ordering::Relaxed)) {
+        if !announced && progress::now().is_some() && started.elapsed().as_secs() >= 2 {
             desktop::notify(if cfg!(target_os = "macos") {
                 say(
-                    "Preparing your wallpaper. This takes some minutes and is needed once for each picture.",
-                    "Готовлю ваши обои. Это занимает несколько минут и нужно один раз для каждой фотографии.",
+                    "Preparing your wallpaper. This takes some minutes and is needed once for each picture. The desktop and this icon show how far it is.",
+                    "Готовлю ваши обои. Это занимает несколько минут и нужно один раз для каждой фотографии. Сколько осталось, видно на рабочем столе и у этого значка.",
                 )
             } else {
                 say(
-                    "Preparing your wallpaper. This takes about a minute, longer on a slower PC, and is needed once for each picture.",
-                    "Готовлю ваши обои. Это занимает около минуты, на медленном компьютере дольше, и нужно один раз для каждой фотографии.",
+                    "Preparing your wallpaper. This takes about a minute, longer on a slower PC, and is needed once for each picture. The desktop shows how far it is.",
+                    "Готовлю ваши обои. Это занимает около минуты, на медленном компьютере дольше, и нужно один раз для каждой фотографии. Сколько осталось, видно на рабочем столе.",
                 )
             });
-            announced = true;
+            (announced, waited) = (true, true);
         }
         if o.window {
             continue;

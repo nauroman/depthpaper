@@ -52,8 +52,12 @@ if [[ $2 == networks ]]; then
   exit
 fi
 
-echo '== size of the screen'
-"$engine" run --demo --photo "$photo" --seconds 3 2>&1 | tee "$out/first.txt"
+echo '== size of the screen, and what the desktop tells while the photo is being prepared'
+DEPTHPAPER_CLOSE_UPS=0 "$engine" run --demo --photo "$photo" --seconds 16 > "$out/first.txt" 2>&1 &
+sleep 12
+screencapture -x "$out/preparing.png"
+wait $!
+cat "$out/first.txt"
 size=$(sed -nE 's/^monitor 1: [A-Za-z]+, ([0-9]+x[0-9]+) px.*/\1/p' "$out/first.txt" | head -1)
 test -n "$size"
 

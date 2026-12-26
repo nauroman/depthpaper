@@ -68,6 +68,8 @@ Every monitor has its own window, thread, GPU device and photo, so monitors with
 
 The program also steps back when others need the computer (`load.rs`). Once a second it asks the system (`meter.rs`) how much of the processor and of the graphics card other programs use. After 5 s at 85 % or more the picture stands still and the camera goes off; after 5 s below 70 % it goes on, gliding from where it stood. Its own work doesn't count, so it doesn't stop itself while preparing a photo, and neither does `dwm.exe`, which puts our picture on the screen. Playing or recording video isn't counted either. The question takes 5 ms.
 
+While a photo is being prepared, a card on the desktop (`card.rs`) shows the percentage and the time that is left, on every monitor that waits. It lies just above our picture, below the icons on Windows and above them on a Mac; on a Mac the percentage also stands next to the icon in the menu bar. `progress.rs` counts the finished pieces of the slow steps and measures how long one takes on this computer. To look at the card: `cargo test cards_on_the_desktop -- --ignored`.
+
 A desktop with a plain colour stays as it is; the program waits there for a picture.
 
 **5. Two programs** (`src/bin/launcher.rs`, `again.rs`)

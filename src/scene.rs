@@ -18,6 +18,7 @@ use rayon::prelude::*;
 
 use crate::img::{Plane, Rgb};
 use crate::nn;
+use crate::progress::{self, Step};
 
 const DEPTH_MODEL: &str = "da-v3-mono-large_fp16_opset21_optimized.onnx";
 const LAMA_MODEL: &str = "lama_fp32.onnx";
@@ -117,8 +118,9 @@ pub fn build(photo: &Path, o: BuildOptions, debug: Option<&Path>) -> Result<Scen
             t.lap("load inpainting model");
             let front = if outside.d.par_iter().any(|v| *v > 0.5) {
                 // Far from the photo only a soft continuation is needed: a quarter of the size is enough.
-                inpaint(&mut brushes, &canvas, &outside, 4)?
+                inpaint(&mut brushes, &canvas, &outside, 4, Step::Border)?
             } else {
+                progress::plan_tiles(Step::Border, 0);
                 canvas.clone()
             };
             t.lap("extend photo past the screen border");
@@ -163,7 +165,7 @@ pub fn build(photo: &Path, o: BuildOptions, debug: Option<&Path>) -> Result<Scen
         .zip(&grow, |a, b| a * b)
         .blur(0.8)
         .zip(&glow, f32::max);
-    let back = inpaint(&mut brushes, &front, &grow, 2)?;
+    let back = inpaint(&mut brushes, &front, &grow, 2, Step::Hidden)?;
     t.lap("paint hidden background");
 
     if let Some(dir) = debug {
@@ -239,6 +241,7 @@ fn run_depth(s: &mut Session, im: &Rgb, rect: [f32; 4]) -> Result<Plane> {
     ensure!(data.len() == DS * DS, "unexpected depth output {shape:?}");
     let d: Vec<f32> = data.iter().map(|v| v.to_f32()).collect();
     ensure!(d.iter().all(|v| v.is_finite()), "depth output contains invalid values");
+    progress::done(Step::Depth);
     Ok(Plane { w: DS, h: DS, d })
 }
 
@@ -249,8 +252,6 @@ fn depth(s: &mut Session, device: nn::Device, im: &Rgb, known: [usize; 4]) -> Re
     let [kx, ky, kw, kh] = known;
     let (w, h) = (kw / 2, kh / 2);
     let (ox, oy) = (kx as f32, ky as f32);
-    let whole = run_depth(s, im, [ox, oy, kw as f32, kh as f32])?.resize(w, h);
-
     // Close-ups: first quarters of the picture, then sixteenths near full resolution. The
     // latter see too little to judge distances but show thin things such as poles. A processor
     // would need many minutes for them.
@@ -258,8 +259,10 @@ fn depth(s: &mut Session, device: nn::Device, im: &Rgb, known: [usize; 4]) -> Re
     // The variable is for tests that need a scene quickly and no fine depth.
     let given = std::env::var("DEPTHPAPER_CLOSE_UPS").ok().and_then(|v| v.parse().ok());
     let usual = if device == nn::Device::Gpu { 2 } else { 1 };
-    let mut inner = whole;
-    for (n, part, sigma) in steps.into_iter().take(given.unwrap_or(usual)) {
+    let steps = &steps[..given.unwrap_or(usual).min(steps.len())];
+    progress::plan_depth(1 + steps.iter().map(|s| s.0 * s.0).sum::<usize>(), device == nn::Device::Gpu);
+    let mut inner = run_depth(s, im, [ox, oy, kw as f32, kh as f32])?.resize(w, h);
+    for &(n, part, sigma) in steps {
         inner = closer(s, im, &inner, [ox, oy], n, part, w as f32 * sigma)?;
     }
 
@@ -754,8 +757,9 @@ fn fitting(w: usize, h: usize, shrink: usize) -> Option<usize> {
 /// Fills the masked area. Works at reduced resolution in overlapping tiles. Tiles that
 /// do not touch each other are painted in parallel; every later tile sees what earlier
 /// ones have painted, so the fill stays consistent.
-fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Result<Rgb> {
+fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize, step: Step) -> Result<Rgb> {
     if brushes.is_empty() {
+        progress::plan_tiles(step, 0);
         return Ok(im.clone());
     }
     let hard_edge = shrink > 2;
@@ -771,6 +775,7 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Resu
         (0..count).map(|i| if count == 1 { 0 } else { i * (n - LS) / (count - 1) }).collect()
     };
     let (xs, ys) = (stops(w), stops(h));
+    progress::plan_tiles(step, xs.len() * ys.len());
 
     // Four rounds in a checkerboard; within a round tiles never overlap by more than
     // the discarded border.
@@ -781,6 +786,7 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Resu
         }
     }
     for round in rounds {
+        let tiles = round.len();
         let jobs: Vec<_> = round
             .into_iter()
             .filter_map(|(x0, y0)| {
@@ -794,6 +800,8 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Resu
                 gap.contains(&true).then_some((x0, y0, tile, gap))
             })
             .collect();
+        // Those without a hole need nothing.
+        progress::skip(step, tiles - jobs.len());
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::thread::scope(|s| -> Result<Vec<_>> {
             let workers: Vec<_> = brushes
@@ -806,6 +814,7 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Resu
                             let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let Some((_, _, tile, gap)) = jobs.get(i) else { return Ok(out) };
                             out.push((i, b.paint(tile, gap)?));
+                            progress::done(step);
                         }
                     })
                 })

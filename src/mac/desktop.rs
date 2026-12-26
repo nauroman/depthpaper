@@ -115,7 +115,7 @@ pub fn fast_cores() -> usize {
 /// Windows needs this; macOS always tells the scale.
 pub fn use_real_pixels() {}
 
-fn display_id(s: &NSScreen) -> Option<u32> {
+pub fn display_id(s: &NSScreen) -> Option<u32> {
     let id = s.deviceDescription().objectForKey(ns_string!("NSScreenNumber"))?;
     Some(id.downcast_ref::<NSNumber>()?.unsignedIntValue())
 }
