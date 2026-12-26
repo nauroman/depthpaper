@@ -9,9 +9,27 @@ engine=$app/Contents/MacOS/DepthPaper
 support="$HOME/Library/Application Support/DepthPaper"
 repo=$(cd "$(dirname "$0")/.." && pwd)
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+# What was going on when a check fails; the checks themselves say nothing.
+report() {
+  echo '--- processes'
+  ps -axo pid,ppid,etime,command | grep '[D]epthPaper' || echo none
+  echo '--- run.log'
+  tail -n 40 "$HOME/Library/Caches/DepthPaper/run.log" || true
+  echo '--- crashes'
+  ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep DepthPaper || echo none
+}
+trap 'echo "line $LINENO failed: $BASH_COMMAND"' ERR
+trap 'status=$?; [[ $status == 0 ]] || report; rm -rf "$stage"' EXIT
 info() { /usr/libexec/PlistBuddy -c "Print $1" "$app/Contents/Info.plist"; }
 running() { pgrep -u "$console_uid" -x DepthPaper || true; }
+# Without the second process, which prepares a photo as soon as the networks are here.
+programs() {
+  local p args
+  for p in $(running); do
+    args=$(ps -o args= -p "$p") || continue
+    [[ $args == *' prepare '* ]] || echo "$p"
+  done
+}
 gone() {
   for ((i=0; i<75; i++)); do
     [[ -z $(running) ]] && return
@@ -74,7 +92,8 @@ for cycle in 1 2; do
   done
   test -n "$(running)"
   sleep 4
-  test "$(running | wc -l)" -eq 1
+  ps -axo pid,ppid,etime,command | grep '[D]epthPaper' | cut -c 1-160
+  test "$(programs | wc -l)" -eq 1
   screencapture -x "$repo/dist/checks/install-$cycle.png" || true
   if [[ $cycle == 1 ]]; then
     test ! -e "$support/models"
