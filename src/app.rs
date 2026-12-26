@@ -663,6 +663,8 @@ fn show(
                     screen = Some(Screen::new(view)?);
                 }
                 let s = screen.as_ref().unwrap();
+                // What is on the screen stays there; its memory is free before the next one comes.
+                drop(renderer.take());
                 renderer = Some(Renderer::new(&s.gpu, s.config.format, &baked));
                 shown = None;
                 side.ready.store(true, Ordering::Relaxed);

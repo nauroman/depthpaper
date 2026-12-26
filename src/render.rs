@@ -225,6 +225,12 @@ impl Renderer {
                 view(5, &back_near),
             ],
         });
+        // Without this the copies made for the upload, and the picture before this one, would
+        // stay in memory until something is drawn: for hours, if the desktop is covered.
+        gpu.queue.submit([]);
+        if let Err(e) = wait(gpu) {
+            eprintln!("the graphics card does not answer: {e:#}");
+        }
         Self {
             pipeline,
             bind,
@@ -416,6 +422,26 @@ mod tests {
         assert!(rest.pixels().all(|p| p.0[2] < 100));
         let uncovered = side.pixels().filter(|p| p.0[2] > 150).count();
         assert!((1000..100_000).contains(&uncovered), "{uncovered} pixels of the background");
+    }
+
+    #[test]
+    fn old_pictures_go_although_nothing_is_drawn() {
+        let gpu = match Gpu::new(instance(), None) {
+            Ok(g) => g,
+            Err(e) => return eprintln!("skipped: {e}"),
+        };
+        let photo = picture();
+        let used = || gpu.device.generate_allocator_report().map(|r| r.total_allocated_bytes);
+        let mut r = Renderer::new(&gpu, Offscreen::FORMAT, &photo);
+        // Metal does not tell.
+        let Some(one) = used() else { return };
+        for _ in 0..4 {
+            drop(r);
+            r = Renderer::new(&gpu, Offscreen::FORMAT, &photo);
+        }
+        let now = used().unwrap();
+        assert!(now <= one + one / 10, "{one} bytes for the first picture, {now} after four more");
+        drop(r);
     }
 
     #[test]
