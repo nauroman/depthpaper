@@ -242,13 +242,6 @@ fn run_depth(s: &mut Session, im: &Rgb, rect: [f32; 4]) -> Result<Plane> {
     Ok(Plane { w: DS, h: DS, d })
 }
 
-/// Temporary, for the probe in render.rs: the depth network once, on a grey picture.
-#[cfg(test)]
-pub fn probe_depth(s: &mut Session) -> Result<()> {
-    let grey = Rgb { w: 64, h: 64, d: vec![[0.5; 3]; 64 * 64] };
-    run_depth(s, &grey, [0.0, 0.0, 64.0, 64.0]).map(|_| ())
-}
-
 /// Whole-image depth for the overall layout plus overlapping close-ups for detail.
 /// Only the real photo is measured; past its border the nearest value continues.
 /// The result is raw nearness at half canvas resolution.

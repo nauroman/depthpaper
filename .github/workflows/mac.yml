@@ -121,6 +121,10 @@ jobs:
 
   wallpaper:
     needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [draw, networks]
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -132,11 +136,11 @@ jobs:
       - name: Prepare a photo and draw it on the desktop
         run: |
           sudo installer -pkg dist/DepthPaper-macOS.pkg -target /
-          bash tests/mac-wallpaper.sh dist/checks
+          bash tests/mac-wallpaper.sh dist/checks ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: wallpaper-pictures
+          name: wallpaper-${{ matrix.part }}
           path: |
             dist/checks/
             ~/Library/Caches/DepthPaper/run.log

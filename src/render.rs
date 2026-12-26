@@ -154,10 +154,6 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat, scene: &Baked) -> Self {
-        Self::with(gpu, format, scene, gpu.device.create_shader_module(wgpu::include_wgsl!("shader.wgsl")))
-    }
-
-    fn with(gpu: &Gpu, format: wgpu::TextureFormat, scene: &Baked, module: wgpu::ShaderModule) -> Self {
         let dev = &gpu.device;
         let tex = |data: &[u8], format| {
             dev.create_texture_with_data(
@@ -194,6 +190,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let module = dev.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
         let pipeline = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("window view"),
             layout: None,
@@ -387,100 +384,6 @@ mod tests {
             back: colour(200),
             front_near: all().flat_map(|(x, y)| half::f16::from_f32(near(x, y)).to_le_bytes()).collect(),
             back_near: vec![0; (w * h * 2) as usize],
-        }
-    }
-
-    /// Temporary: finds out which part of the drawing a Mac cannot do.
-    #[test]
-    fn probe() {
-        struct Out;
-        impl log::Log for Out {
-            fn enabled(&self, _: &log::Metadata) -> bool { true }
-            fn log(&self, r: &log::Record) {
-                if r.level() <= log::Level::Info || r.args().to_string().contains("Naga generated") { eprintln!("[{}] {}", r.level(), r.args()) }
-            }
-            fn flush(&self) {}
-        }
-        let Ok(kind) = std::env::var("PROBE") else { return };
-        if kind == "net" {
-            // Draws after every use of the depth network, each time on a new connection.
-            let draw = |after: usize| {
-                let t = std::time::Instant::now();
-                let gpu = Gpu::new(instance(), None).unwrap();
-                let r = Renderer::new(&gpu, Offscreen::FORMAT, &picture());
-                let target = Offscreen::new(&gpu, 1024, 768);
-                r.draw(&gpu, target.view(), &Look::relief([600.0, 450.0], 1.0), Eye { x: 60.0, y: 0.0, z: 600.0 });
-                let i = target.read(&gpu).unwrap();
-                println!("PROBE net: after {after} uses: {:.2} s, {:?} {:?}", t.elapsed().as_secs_f32(), i.get_pixel(50, 40).0, i.get_pixel(512, 384).0);
-            };
-            draw(0);
-            let mut s = crate::nn::open(&crate::nn::model_path("da-v3-mono-large_fp16_opset21_optimized.onnx"), crate::nn::Device::Gpu).unwrap();
-            println!("PROBE net: the network is loaded");
-            draw(0);
-            for n in 1..=21 {
-                let t = std::time::Instant::now();
-                let r = crate::scene::probe_depth(&mut s);
-                println!("PROBE net: use {n}: {:.1} s {}", t.elapsed().as_secs_f32(), r.err().map_or(String::new(), |e| format!("{e:#}")));
-                draw(n);
-            }
-            return;
-        }
-        if kind == "source" {
-            let _ = log::set_logger(&Out);
-            log::set_max_level(log::LevelFilter::Debug);
-        }
-        let t = std::time::Instant::now();
-        let gpu = Gpu::new(instance(), None).unwrap();
-        let info = gpu.adapter.get_info();
-        let size = if kind == "small" { (64, 64) } else { (1024, 768) };
-        let target = Offscreen::new(&gpu, size.0, size.1);
-        let full = include_str!("shader.wgsl").to_owned();
-        let cut = full.find("@fragment").unwrap();
-        let used = "0.0 * (textureLoad(front_near, texel(p), 0).r + textureLoad(back_near, texel(p), 0).r + sample_back(p).r + sample_sharp(p).r)";
-        let body = |b: &str| format!("{}@fragment\nfn fs(i: VsOut) -> @location(0) vec4<f32> {{\n    let p = (i.uv - 0.5) * view.screen.xy;\n{b}\n}}\n", &full[..cut]);
-        let source = match &kind[..] {
-            "plain" => body(&format!("    return vec4<f32>(0.2, 0.5, 0.8, 1.0) + {used};")),
-            "sample" => body(&format!("    return vec4<f32>(sample_sharp(p).rgb, 1.0) + {used};")),
-            "skip" => body("    if (view.eye.z > 1.0) { return vec4<f32>(0.2, 0.5, 0.8, 1.0); }\n    return vec4<f32>(trace(p).color, 1.0);"),
-            "once" => body("    return vec4<f32>(trace(p).color, 1.0);"),
-            _ => full.clone(),
-        };
-        let mut checks = wgpu::ShaderRuntimeChecks::checked();
-        match &kind[..] {
-            "unbounded" => checks.force_loop_bounding = false,
-            "nochecks" => checks = wgpu::ShaderRuntimeChecks::unchecked(),
-            _ => {}
-        }
-        let module = unsafe {
-            gpu.device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(source.into()) }, checks)
-        };
-        let r = Renderer::with(&gpu, Offscreen::FORMAT, &picture(), module);
-        wait(&gpu).unwrap();
-        println!("PROBE {kind}: {} {:?} {}, ready after {:.2} s", info.name, info.device_type, info.driver_info, t.elapsed().as_secs_f32());
-        let look = Look::relief([600.0, 450.0], 1.0);
-        for x in [0.0, 0.0, 60.0, -120.0] {
-            if kind == "rest" && x != 0.0 { continue }
-            let t = std::time::Instant::now();
-            if kind == "clear" {
-                let mut enc = gpu.device.create_command_encoder(&Default::default());
-                enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view(),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::GREEN), store: wgpu::StoreOp::Store },
-                    })],
-                    ..Default::default()
-                });
-                gpu.queue.submit([enc.finish()]);
-            } else {
-                r.draw(&gpu, target.view(), &look, Eye { x, y: 0.0, z: 600.0 });
-            }
-            wait(&gpu).unwrap();
-            let drawn = t.elapsed().as_secs_f32();
-            let i = target.read(&gpu).unwrap();
-            let at = |x: u32, y: u32| i.get_pixel(x * size.0 / 100, y * size.1 / 100).0;
-            println!("PROBE {kind}: eye {x}: drawn {:.3} s, read {:.3} s, corner {:?} middle {:?} right {:?}", drawn, t.elapsed().as_secs_f32() - drawn, at(5, 5), at(50, 50), at(95, 60));
         }
     }
 
