@@ -418,8 +418,11 @@ fn message(text: String, patience: u32) {
     let label = NSTextField::wrappingLabelWithString(&NSString::from_str(&text), mtm);
     label.setPreferredMaxLayoutWidth(280.0);
     label.setSelectable(false);
-    let size = label.intrinsicContentSize();
-    let (w, h, edge) = (size.width.min(280.0), size.height, 14.0);
+    // The height belongs to the width that the label really gets: in a slightly narrower one the
+    // text may need another line, which would be cut off.
+    let needed = |width: f64| label.sizeThatFits(CGSize { width, height: 10_000.0 });
+    let w = needed(280.0).width.ceil().min(280.0);
+    let (h, edge) = (needed(w).height.ceil(), 14.0);
     label.setFrame(CGRect { origin: CGPoint { x: edge, y: edge }, size: CGSize { width: w, height: h } });
     let size = CGSize { width: w + 2.0 * edge, height: h + 2.0 * edge };
     let page = NSView::initWithFrame(NSView::alloc(mtm), CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size });
