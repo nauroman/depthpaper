@@ -36,6 +36,18 @@ Without `MAC_APP_IDENTITY` the app is signed ad hoc and never updates itself: th
 
 3. Run the workflow *Mac* by hand on `main`: it signs and notarizes everything, but publishes nothing.
 
+## A signed package without GitHub
+
+On the Mac that signs HotkeyAI, whose keychain holds the certificates and a notarization profile. It needs the update key in `update-key.txt` (step 1 above). Publishes nothing.
+
+```bash
+identity() { security find-identity -v -p basic | sed -n "s/.*\"\($1: .* (B7UFH23G3L)\)\"\$/\1/p" | head -1; }
+MAC_APP_IDENTITY=$(identity 'Developer ID Application') MAC_INSTALLER_IDENTITY=$(identity 'Developer ID Installer') \
+  bash packaging/mac/build.sh dist
+NOTARY_PROFILE=<profile> bash packaging/mac/notarize.sh dist/DepthPaper-macOS.pkg
+spctl --assess --type install -vv dist/DepthPaper-macOS.pkg   # source=Notarized Developer ID
+```
+
 ## A release
 
 Raise `version` in `Cargo.toml`, commit, and push the tag `v` + version. The workflow builds, signs, installs the package on a clean Mac, draws a wallpaper there, scans the files and publishes the release. Installed copies find it within a day and install it when nobody has touched the Mac for five minutes.
