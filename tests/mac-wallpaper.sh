@@ -3,9 +3,10 @@
 # folder $1. Only for the disposable machines of GitHub: it changes the settings.
 #   draw      prepares a photo and draws it for some seconds with a moving viewpoint
 #   networks  prepares a photo with the depth network on the graphics chip
-# These are two jobs, because the virtual graphics chip of these machines breaks down after some
-# minutes of work for the network: from then on every picture of every program takes seconds or
-# stays black, the desktop itself included. So "draw" lets the processor do that work.
+# These are two jobs, because the virtual graphics chip of these machines breaks down after about
+# seven minutes of work for the network: from then on every picture of every program takes seconds
+# or stays black, the desktop itself included. So "draw" uses the network only once instead of 21
+# times. The processor cannot do it here: that takes 9 GB of memory, and these machines have 7.
 set -euo pipefail
 # The bash of macOS does not stop at a failed [[ ]]: each one needs its own "|| exit 1".
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || exit 1
@@ -57,8 +58,9 @@ size=$(sed -nE 's/^monitor 1: [A-Za-z]+, ([0-9]+x[0-9]+) px.*/\1/p' "$out/first.
 test -n "$size"
 
 echo "== scene for $size"
-time DEPTHPAPER_NO_GPU=1 "$engine" build --size "$size" "$photo" 2>&1 | tee "$out/build.txt"
+time DEPTHPAPER_CLOSE_UPS=0 "$engine" build --size "$size" "$photo" 2>&1 | tee "$out/build.txt"
 grep -q 'scene ready' "$out/build.txt"
+if grep -qi 'GPU.*failed\|panicked' "$out/build.txt"; then exit 1; fi
 "$engine" snapshot --size "$size" --out "$out/views" "$photo" 0,0,600 -120,0,600 120,0,600
 for view in "$out"/views/*.png; do drawn "$view" 40; done
 

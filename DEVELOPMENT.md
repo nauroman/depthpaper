@@ -117,7 +117,7 @@ The settings window (`options.rs`, opened from the menu of the icon) changes the
 | `… latency --out file.csv` | the desktop gets brighter and darker and the camera records it: this measures the delay |
 | `… snapshot`, `… bench` | pictures for given positions of the eyes, and the speed of drawing; `--window` as with the camera, otherwise as with the mouse |
 
-For tests: `DEPTHPAPER_NO_GPU=1` prepares photos on the processor, `DEPTHPAPER_CPU_THREADS=8` limits its threads, `DEPTHPAPER_LANGUAGE=ru` or `en` sets the language, `DEPTHPAPER_BUSY=60` makes the pause begin at 60 % load.
+For tests: `DEPTHPAPER_NO_GPU=1` prepares photos on the processor, `DEPTHPAPER_CPU_THREADS=8` limits its threads, `DEPTHPAPER_CLOSE_UPS=0` (or 1, usually 2) leaves out the fine depth, `DEPTHPAPER_LANGUAGE=ru` or `en` sets the language, `DEPTHPAPER_BUSY=60` makes the pause begin at 60 % load.
 
 ## Measured in December 2026
 

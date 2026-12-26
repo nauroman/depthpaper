@@ -255,8 +255,11 @@ fn depth(s: &mut Session, device: nn::Device, im: &Rgb, known: [usize; 4]) -> Re
     // latter see too little to judge distances but show thin things such as poles. A processor
     // would need many minutes for them.
     let steps = [(2, 0.55f32, 0.02), (4, 0.3, 0.008)];
+    // The variable is for tests that need a scene quickly and no fine depth.
+    let given = std::env::var("DEPTHPAPER_CLOSE_UPS").ok().and_then(|v| v.parse().ok());
+    let usual = if device == nn::Device::Gpu { 2 } else { 1 };
     let mut inner = whole;
-    for (n, part, sigma) in steps.into_iter().take(if device == nn::Device::Gpu { 2 } else { 1 }) {
+    for (n, part, sigma) in steps.into_iter().take(given.unwrap_or(usual)) {
         inner = closer(s, im, &inner, [ox, oy], n, part, w as f32 * sigma)?;
     }
 
