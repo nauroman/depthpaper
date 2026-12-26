@@ -9,16 +9,22 @@
 #   packaging/mac/update.sh <DepthPaper.app> <output folder>
 #
 # REQUIRE_NEWER=0 (a dry run) only warns when the build number is not above the published one.
-# Needs SPARKLE_ED_KEY, the private half of the update key, and ASC_KEY_PATH, ASC_KEY_ID and
-# ASC_ISSUER_ID for notarization (see notarize.sh). README.md here tells how the update key is made.
+# Needs the private half of the update key: SPARKLE_ED_KEY, or on the developer's own Mac the name of
+# its account in the keychain, SPARKLE_ACCOUNT. For the notarization it needs what notarize.sh does.
+# README.md here tells how the update key is made.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 app=$1
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
-: "${SPARKLE_ED_KEY:?SPARKLE_ED_KEY, the private update key, is not set}"
-sign_update=$repo/.build/sparkle/bin/sign_update
+sparkle=$repo/.build/sparkle/bin
+if [[ -n ${SPARKLE_ED_KEY:-} ]]; then
+  sign_update() { printenv SPARKLE_ED_KEY | "$sparkle/sign_update" --ed-key-file - "$@"; }
+else
+  : "${SPARKLE_ACCOUNT:?Neither SPARKLE_ED_KEY, the private update key, nor SPARKLE_ACCOUNT is set}"
+  sign_update() { "$sparkle/sign_update" --account "$SPARKLE_ACCOUNT" "$@"; }
+fi
 info() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
 version=$(info CFBundleShortVersionString)
 build=$(info CFBundleVersion)
@@ -57,7 +63,7 @@ codesign --verify --strict --deep "$work/check/DepthPaper.app"
 xcrun stapler validate "$work/check/DepthPaper.app"
 spctl --assess --type execute --verbose=2 "$work/check/DepthPaper.app"
 
-signature=$(printenv SPARKLE_ED_KEY | "$sign_update" --ed-key-file - "$zip") # sparkle:edSignature="…" length="…"
+signature=$(sign_update "$zip") # sparkle:edSignature="…" length="…"
 [[ $signature == *'sparkle:edSignature="'* ]] || { echo "Could not sign the update: $signature" >&2; exit 1; }
 cat > "$appcast" <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -84,7 +90,8 @@ xmllint --noout "$appcast"
 # The public key the app holds (update-key.txt) must be the private key's: otherwise
 # every installed app would refuse this update and all later ones.
 public_key=$(info SUPublicEDKey)
-cat > "$work/public-key.swift" <<'SWIFT'
+if [[ -n ${SPARKLE_ED_KEY:-} ]]; then
+  cat > "$work/public-key.swift" <<'SWIFT'
 import CryptoKit
 import Foundation
 // Sparkle's exported key is the 32-byte seed; keys of older Sparkle versions are 96 bytes that end
@@ -97,15 +104,18 @@ case 96: print(key.suffix(32).base64EncodedString())
 default: exit(1)
 }
 SWIFT
-derived=$(printenv SPARKLE_ED_KEY | xcrun swift "$work/public-key.swift") || { echo "SPARKLE_ED_KEY is not a Sparkle key." >&2; exit 1; }
+  derived=$(printenv SPARKLE_ED_KEY | xcrun swift "$work/public-key.swift") || { echo "SPARKLE_ED_KEY is not a Sparkle key." >&2; exit 1; }
+else
+  derived=$("$sparkle/generate_keys" --account "$SPARKLE_ACCOUNT" -p)
+fi
 if [[ $derived != "$public_key" ]]; then
-  echo "SPARKLE_ED_KEY belongs to the public key $derived, but the app holds $public_key." >&2
+  echo "The private update key belongs to the public key $derived, but the app holds $public_key." >&2
   exit 1
 fi
 ed_signature=$(sed -nE 's/.*edSignature="([^"]+)".*/\1/p' <<<"$signature")
-printenv SPARKLE_ED_KEY | "$sign_update" --ed-key-file - --verify "$zip" "$ed_signature"
-printenv SPARKLE_ED_KEY | "$sign_update" --ed-key-file - --disable-signing-warning "$appcast" >/dev/null
-printenv SPARKLE_ED_KEY | "$sign_update" --ed-key-file - --verify "$appcast"
+sign_update --verify "$zip" "$ed_signature"
+sign_update --disable-signing-warning "$appcast" >/dev/null
+sign_update --verify "$appcast"
 grep -q '^<!-- sparkle-signatures:$' "$appcast" || { echo "$appcast is not signed." >&2; exit 1; }
 xmllint --noout "$appcast"
 echo "Update $version ($build) for public key $public_key: $zip and $appcast"

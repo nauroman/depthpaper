@@ -43,9 +43,15 @@ On the Mac that signs HotkeyAI, whose keychain holds the certificates and a nota
 ```bash
 identity() { security find-identity -v -p basic | sed -n "s/.*\"\($1: .* (B7UFH23G3L)\)\"\$/\1/p" | head -1; }
 MAC_APP_IDENTITY=$(identity 'Developer ID Application') MAC_INSTALLER_IDENTITY=$(identity 'Developer ID Installer') \
-  bash packaging/mac/build.sh dist
+  bash packaging/mac/build.sh dist .build/app
 NOTARY_PROFILE=<profile> bash packaging/mac/notarize.sh dist/DepthPaper-macOS.pkg
 spctl --assess --type install -vv dist/DepthPaper-macOS.pkg   # source=Notarized Developer ID
+```
+
+The update for installed copies, `DepthPaper-macOS-update.zip` and `appcast.xml`, comes from the same app. macOS asks for the update key in the keychain.
+
+```bash
+NOTARY_PROFILE=<profile> SPARKLE_ACCOUNT=depthpaper bash packaging/mac/update.sh .build/app/DepthPaper.app dist
 ```
 
 ## A release
