@@ -78,3 +78,32 @@ drawn "$out/desktop-1.png" 40
 drawn "$out/desktop-2.png" 40
 # At least ten pictures a second.
 grep -Eq '^monitor 1: frames drawn: [0-9]{3,},' "$out/run.txt"
+
+echo '== settings window'
+# To look at: macOS decides whether a script may click here, so this part never fails the test.
+"$engine" run --demo --photo "$photo" --seconds 45 > "$out/settings.txt" 2>&1 &
+shown=$!
+sleep 6
+# macOS may ask for a permission and wait for the answer, which nobody gives: hence the alarm.
+perl -e 'alarm 30; exec @ARGV' osascript - > "$out/settings-values.txt" 2>&1 <<'AS' || echo 'the settings window was not opened'
+tell application "System Events" to tell process "DepthPaper"
+  set icon to menu bar item 1 of last menu bar
+  click icon
+  delay 1
+  click (first menu item of menu 1 of icon whose name starts with "Settings")
+  delay 2
+  set report to "window: " & name of window 1 & linefeed & "sliders: " & (value of sliders of window 1 as string)
+  -- What an arrow key does.
+  perform action "AXIncrement" of slider 2 of window 1
+  delay 1
+  set report to report & linefeed & "depth one step up: " & value of slider 2 of window 1
+  repeat with t in static texts of window 1
+    set report to report & linefeed & (value of t as string)
+  end repeat
+  return report
+end tell
+AS
+screencapture -x "$out/settings.png" || true
+cat "$out/settings-values.txt"
+"$engine" stop || true
+wait "$shown" || true

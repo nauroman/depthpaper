@@ -1,7 +1,7 @@
 //! The settings window: how far the picture moves with the head, how deep it is, how softly it
-//! moves, whether all monitors share one photo, and whether to pause while the Mac is busy. Every change shows on
-//! the desktop at once, so there is nothing to confirm. It is made when it is first opened and
-//! then only hidden and shown again.
+//! moves, whether all monitors share one photo, and whether to pause while the Mac is busy.
+//! Every change shows on the desktop at once, so there is nothing to confirm. It is made when it
+//! is first opened and then only hidden and shown again.
 
 use std::sync::{Mutex, OnceLock};
 
