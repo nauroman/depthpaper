@@ -66,6 +66,8 @@ const TILE: f32 = 1.2;
 const REST: f32 = 4.0;
 
 static WORK: Mutex<Option<Work>> = Mutex::new(None);
+/// What the process that does the work has told, see apart.rs.
+static TOLD: Mutex<Option<Progress>> = Mutex::new(None);
 
 impl Work {
     fn new(now: Instant) -> Self {
@@ -98,6 +100,7 @@ pub fn begin() -> Counting {
 impl Drop for Counting {
     fn drop(&mut self) {
         *WORK.lock().unwrap() = None;
+        *TOLD.lock().unwrap() = None;
     }
 }
 
@@ -142,8 +145,17 @@ pub struct Progress {
     pub left: Option<f32>,
 }
 
+/// From now on this counts, until the next `tell`.
+pub fn tell(p: Progress) {
+    *TOLD.lock().unwrap() = Some(p);
+}
+
 /// How far it is; `None` while no photo is being prepared.
 pub fn now() -> Option<Progress> {
+    let told = *TOLD.lock().unwrap();
+    if told.is_some() {
+        return told;
+    }
     WORK.lock().unwrap().as_mut().map(|w| w.progress(Instant::now()))
 }
 

@@ -1,5 +1,6 @@
 // On a Mac the files with the same names in src/mac take the place of the Windows ones.
 mod again;
+mod apart;
 mod app;
 #[cfg_attr(target_os = "macos", path = "mac/autostart.rs")]
 mod autostart;
@@ -68,8 +69,9 @@ DepthPaper: a photo behind the desktop icons that you look into like a window
   depthpaper-engine latency --out FILE [--monitor N] [--seconds S]
       Flashes the wallpaper and records when the camera sees it.
 
-  depthpaper-engine build <photo> [--size WxH] [--debug DIR]
+  depthpaper-engine build <photo> [--size WxH] [--debug DIR] [--apart]
       Builds and caches the 3D scene of a photo.
+      --apart  in a second process, as the wallpaper does it, unless it is cached
   depthpaper-engine snapshot <photo> --out DIR [--size WxH] [--window] [--screens N] [--shift S] [--depth D] [--hidden] X,Y,Z ...
       Renders the photo for the given eye positions in millimetres.
       --window  behind the screen, as with the camera; otherwise on it, as with the mouse
@@ -142,7 +144,7 @@ fn main() -> Result<()> {
             let look_after = args.iter().any(|a| a == "--background");
             menu::under_main_loop(move || work(args), look_after)
         }
-        Some("build" | "snapshot" | "bench" | "track") => {
+        Some("build" | "prepare" | "snapshot" | "bench" | "track") => {
             fetch::wait();
             let done = work(args);
             if let Err(e) = &done {
@@ -161,6 +163,7 @@ fn work(args: Vec<String>) -> Result<()> {
         Some("build") => {
             let o = options(&mut a)?;
             let debug = a.value("--debug")?.map(PathBuf::from);
+            let apart = a.flag("--apart");
             let photo = a.next().context("which photo?")?;
             let t = Instant::now();
             // Ends with the program.
@@ -172,8 +175,16 @@ fn work(args: Vec<String>) -> Result<()> {
                     }
                 }
             });
-            bake::open(Path::new(&photo), o, true, debug.as_deref())?;
+            match apart {
+                true => bake::open_apart(Path::new(&photo), o, || true)?,
+                false => bake::open(Path::new(&photo), o, true, debug.as_deref())?,
+            };
             println!("scene ready in {:.1} s", t.elapsed().as_secs_f32());
+        }
+        // Started by the program itself, see apart.rs.
+        Some("prepare") => {
+            let o = a.next().context("which options?")?;
+            apart::prepare(&o, Path::new(&a.next().context("which photo?")?))?
         }
         Some("snapshot") => snapshot(a)?,
         Some("run") => {

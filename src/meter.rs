@@ -8,6 +8,7 @@ use windows::Win32::System::Performance::*;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
 use windows::core::w;
 
+use crate::apart;
 use crate::load::{Load, others};
 
 pub struct Meter {
@@ -36,21 +37,27 @@ impl Meter {
             self.ours = (ours(), 60);
         }
         self.ours.1 -= 1;
-        Load { processor, graphics: self.graphics.as_ref().map_or(0.0, |g| g.look(&self.ours.0)) }
+        let ours: Vec<u32> = self.ours.0.iter().copied().chain(apart::process()).collect();
+        Load { processor, graphics: self.graphics.as_ref().map_or(0.0, |g| g.look(&ours)) }
     }
 }
 
 fn processor_times() -> Option<[u64; 3]> {
-    let mut t = [FILETIME::default(); 5];
-    let [idle, kernel, user, own_kernel, own_user] = &mut t;
-    let (mut born, mut ended) = (FILETIME::default(), FILETIME::default());
-    unsafe {
-        GetSystemTimes(Some(idle), Some(kernel), Some(user)).ok()?;
-        GetProcessTimes(GetCurrentProcess(), &mut born, &mut ended, own_kernel, own_user).ok()?;
-    }
-    let [idle, kernel, user, own_kernel, own_user] = t.map(|t| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64);
+    let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).ok()? };
     // Windows counts idle time as part of the kernel's.
-    Some([kernel + user, idle, own_kernel + own_user])
+    Some([number(kernel) + number(user), number(idle), own_time() + apart::time()])
+}
+
+fn number(t: FILETIME) -> u64 {
+    (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
+}
+
+/// Processor time of this process, in the units of Windows.
+pub fn own_time() -> u64 {
+    let [mut born, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+    let known = unsafe { GetProcessTimes(GetCurrentProcess(), &mut born, &mut ended, &mut kernel, &mut user) };
+    if known.is_ok() { number(kernel) + number(user) } else { 0 }
 }
 
 /// This program and the part of Windows that puts all windows on the screen (dwm.exe). It works

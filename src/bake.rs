@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use half::f16;
 use sha2::{Digest, Sha256};
 
+use crate::apart;
 use crate::place;
 use crate::progress;
 use crate::scene::{self, BuildOptions, Scene};
@@ -95,20 +96,39 @@ fn cache_path(photo: &Path, o: &BuildOptions) -> Result<PathBuf> {
     Ok(place::cache().join(name + ".scene"))
 }
 
+fn cached(path: &Path) -> Option<Baked> {
+    match Baked::load(path) {
+        Ok(b) => {
+            // Remember that it is still in use.
+            if let Ok(f) = std::fs::File::options().append(true).open(path) {
+                f.set_modified(std::time::SystemTime::now()).ok();
+            }
+            return Some(b);
+        }
+        Err(e) if path.exists() => eprintln!("cached scene ignored: {e:#}"),
+        Err(_) => {}
+    }
+    None
+}
+
+/// Like `open`, but a second process builds the scene, see apart.rs. It stops when the scene is
+/// no longer `wanted`.
+pub fn open_apart(photo: &Path, o: BuildOptions, wanted: impl Fn() -> bool) -> Result<Baked> {
+    let path = cache_path(photo, &o)?;
+    if let Some(b) = cached(&path) {
+        return Ok(b);
+    }
+    let _counting = progress::begin();
+    apart::build(photo, &o, wanted)?;
+    Baked::load(&path).context("the prepared scene is missing")
+}
+
 /// Opens the scene of a photo, building it first if it is not cached yet.
 pub fn open(photo: &Path, o: BuildOptions, rebuild: bool, debug: Option<&Path>) -> Result<Baked> {
     let path = cache_path(photo, &o)?;
     if !rebuild && debug.is_none() {
-        match Baked::load(&path) {
-            Ok(b) => {
-                // Remember that it is still in use.
-                if let Ok(f) = std::fs::File::options().append(true).open(&path) {
-                    f.set_modified(std::time::SystemTime::now()).ok();
-                }
-                return Ok(b);
-            }
-            Err(e) if path.exists() => eprintln!("cached scene ignored: {e:#}"),
-            Err(_) => {}
+        if let Some(b) = cached(&path) {
+            return Ok(b);
         }
     }
     eprintln!("building 3D scene from {}", photo.display());

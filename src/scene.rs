@@ -15,6 +15,7 @@ use ndarray::Array4;
 use ort::session::Session;
 use ort::value::TensorRef;
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::img::{Plane, Rgb};
 use crate::nn;
@@ -30,7 +31,7 @@ pub const SCENE_VERSION: u32 = 7;
 /// Nearness jump that counts as an object edge.
 const EDGE: f32 = 0.045;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildOptions {
     pub screen_w: usize,
     pub screen_h: usize,
@@ -43,7 +44,7 @@ pub struct BuildOptions {
 }
 
 /// Which network paints the parts that the photo does not show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Painter {
     /// Best quality, runs on the CPU only.
     Lama,

@@ -606,7 +606,8 @@ fn load(shared: &Arc<Shared>, i: usize, photo: PathBuf, pane: Pane, turn: u32, t
             return;
         }
         *shared.building.lock().unwrap() = job;
-        let scene = bake::open(&photo, options, false, None);
+        let wanted = || shared.sides[i].ordered.load(Ordering::Relaxed) == turn;
+        let scene = bake::open_apart(&photo, options, wanted);
         let _ = tx.send(Delivery { turn, pane, scene });
     });
 }

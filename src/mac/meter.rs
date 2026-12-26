@@ -8,6 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, ns_string};
 
+use crate::apart;
 use crate::load::{Load, others};
 
 #[link(name = "IOKit", kind = "framework")]
@@ -60,14 +61,20 @@ fn processor_times(host: u32) -> Option<[u64; 3]> {
         if libc::host_statistics(host, libc::HOST_CPU_LOAD_INFO, (&mut all as *mut libc::host_cpu_load_info).cast(), &mut n) != 0 {
             return None;
         }
+        let sum = all.cpu_ticks.iter().map(|t| *t as u64).sum();
+        Some([sum, all.cpu_ticks[libc::CPU_STATE_IDLE as usize] as u64, own_time() + apart::time()])
+    }
+}
+
+/// Processor time of this process in hundredths of a second, as macOS counts it for all.
+pub fn own_time() -> u64 {
+    let ticks = |t: libc::timeval| t.tv_sec as u64 * 100 + t.tv_usec as u64 / 10_000;
+    unsafe {
         let mut own = std::mem::zeroed::<libc::rusage>();
         if libc::getrusage(libc::RUSAGE_SELF, &mut own) != 0 {
-            return None;
+            return 0;
         }
-        // macOS counts the processor's time in hundredths of a second.
-        let ticks = |t: libc::timeval| t.tv_sec as u64 * 100 + t.tv_usec as u64 / 10_000;
-        let sum = all.cpu_ticks.iter().map(|t| *t as u64).sum();
-        Some([sum, all.cpu_ticks[libc::CPU_STATE_IDLE as usize] as u64, ticks(own.ru_utime) + ticks(own.ru_stime)])
+        ticks(own.ru_utime) + ticks(own.ru_stime)
     }
 }
 
@@ -79,20 +86,21 @@ fn spent(before: &HashMap<u64, u64>, now: &HashMap<u64, u64>) -> u64 {
 /// Whether the part of a program's connection to the graphics chip is ours, by a text such as
 /// "pid 395, WindowServer". The WindowServer puts all windows on the screen: it works more when
 /// the wallpaper moves, so counting it the wallpaper could stop itself.
-fn ours(creator: &str, own: u32) -> bool {
+fn ours(creator: &str, own: &[u32]) -> bool {
     let (pid, name) = creator.split_once(", ").unwrap_or((creator, ""));
-    name == "WindowServer" || pid == format!("pid {own}")
+    name == "WindowServer" || own.iter().any(|own| pid == format!("pid {own}"))
 }
 
 /// Every program has one or more connections to the graphics chip. The driver notes at each how
 /// long the chip has worked for it. Empty if the driver does not, as in a virtual machine.
 fn graphics_times() -> HashMap<u64, u64> {
     let mut times = HashMap::new();
+    let own: Vec<u32> = [Some(std::process::id()), apart::process()].into_iter().flatten().collect();
     objc2::rc::autoreleasepool(|_| {
         for chip in services(c"IOAccelerator") {
             for client in children(&chip) {
                 let creator = client.property(ns_string!("IOUserClientCreator")).and_then(|v| v.downcast::<NSString>().ok());
-                if creator.is_none_or(|c| ours(&c.to_string(), std::process::id())) {
+                if creator.is_none_or(|c| ours(&c.to_string(), &own)) {
                     continue;
                 }
                 let Some(usage) = client.property(ns_string!("AppUsage")).and_then(|v| v.downcast::<NSArray>().ok()) else { continue };
@@ -153,8 +161,8 @@ mod tests {
 
     #[test]
     fn only_other_programs_count() {
-        assert!(ours("pid 395, WindowServer", 7) && ours("pid 7, DepthPaper", 7));
-        assert!(!ours("pid 77, Blender", 7) && !ours("pid 8, DepthPaper", 7));
+        assert!(ours("pid 395, WindowServer", &[7]) && ours("pid 7, DepthPaper", &[7]) && ours("pid 8, DepthPaper", &[7, 8]));
+        assert!(!ours("pid 77, Blender", &[7]) && !ours("pid 8, DepthPaper", &[7]));
         let before = HashMap::from([(1, 100), (2, 50), (3, 10)]);
         // 3 has gone, 4 is new.
         let now = HashMap::from([(1, 160), (2, 50), (4, 900)]);

@@ -43,7 +43,8 @@ drawn() {
 }
 
 if [[ $2 == networks ]]; then
-  time "$engine" build --size 1024x768 --debug "$out/scene" "$photo" 2>&1 | tee "$out/build.txt"
+  # Also tells how much memory it takes at most.
+  /usr/bin/time -l "$engine" build --size 1024x768 --debug "$out/scene" "$photo" 2>&1 | tee "$out/build.txt"
   grep -q 'scene ready' "$out/build.txt"
   # It would go on with the processor and say so.
   if grep -qi 'GPU.*failed\|panicked' "$out/build.txt"; then exit 1; fi
@@ -62,7 +63,7 @@ size=$(sed -nE 's/^monitor 1: [A-Za-z]+, ([0-9]+x[0-9]+) px.*/\1/p' "$out/first.
 test -n "$size"
 
 echo "== scene for $size"
-time DEPTHPAPER_CLOSE_UPS=0 "$engine" build --size "$size" "$photo" 2>&1 | tee "$out/build.txt"
+time DEPTHPAPER_CLOSE_UPS=0 "$engine" build --apart --size "$size" "$photo" 2>&1 | tee "$out/build.txt"
 grep -q 'scene ready' "$out/build.txt"
 if grep -qi 'GPU.*failed\|panicked' "$out/build.txt"; then exit 1; fi
 "$engine" snapshot --size "$size" --out "$out/views" "$photo" 0,0,600 -120,0,600 120,0,600
