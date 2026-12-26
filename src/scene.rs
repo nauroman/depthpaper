@@ -775,16 +775,18 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize, step: S
         (0..count).map(|i| if count == 1 { 0 } else { i * (n - LS) / (count - 1) }).collect()
     };
     let (xs, ys) = (stops(w), stops(h));
-    progress::plan_tiles(step, xs.len() * ys.len());
-
     // Four rounds in a checkerboard; within a round tiles never overlap by more than
     // the discarded border.
     let mut rounds: Vec<Vec<(usize, usize)>> = vec![vec![]; 4];
     for (j, y) in ys.iter().enumerate() {
         for (i, x) in xs.iter().enumerate() {
-            rounds[(j % 2) * 2 + i % 2].push((*x, *y));
+            // Those without a hole need nothing.
+            if (*y..*y + LS).any(|row| todo[row * w + x..][..LS].contains(&true)) {
+                rounds[(j % 2) * 2 + i % 2].push((*x, *y));
+            }
         }
     }
+    progress::plan_tiles(step, rounds.iter().map(Vec::len).sum());
     for round in rounds {
         let tiles = round.len();
         let jobs: Vec<_> = round
@@ -800,7 +802,7 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize, step: S
                 gap.contains(&true).then_some((x0, y0, tile, gap))
             })
             .collect();
-        // Those without a hole need nothing.
+        // Earlier rounds have filled the others.
         progress::skip(step, tiles - jobs.len());
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::thread::scope(|s| -> Result<Vec<_>> {
