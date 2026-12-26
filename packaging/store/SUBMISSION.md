@@ -1,7 +1,8 @@
 # Microsoft Store submission: DepthPaper
 
 Everything to paste into Partner Center. `check-listing.py` checks the lengths of the fields,
-`make-pictures.py` draws the pictures. First release: 1.0.0; this file describes 1.1.0.
+`make-pictures.py` draws the pictures. This file describes 1.1.1.
+1.0.0 was withdrawn before it became public.
 
 ## 1. Product (reserved 2026-12-24)
 
@@ -69,7 +70,7 @@ STAYS OUT OF THE WAY
 • When windows cover the desktop, the PC is locked or the screens are off, DepthPaper stops drawing and turns the camera off.
 • It pauses while other programs keep the PC busy, and goes on by itself. You can switch this off.
 • A small icon near the clock has everything: the settings, the camera, opening when you sign in.
-• In the settings you choose how far the picture moves with your head and how deep it is.
+• In the settings you choose how far the picture moves with your head, how softly it moves and how deep it is.
 • Your own wallpaper is never changed. Quit DepthPaper and it is there again.
 
 PRIVATE
@@ -86,13 +87,10 @@ GOOD TO KNOW
 DepthPaper is free and open source: github.com/nauroman/depthpaper
 
 **What's new in this version** (≤ 1500)
-Version 1.1
-
-• With the camera, the screen is now more like a window: the picture also moves along with your head, and it no longer jerks.
-• New settings window: click the icon near the clock and choose Settings. You set how far the picture moves and how deep it is.
-• Several monitors with the same photo can show it as one large picture.
-• DepthPaper pauses while other programs keep the PC busy. You can switch this off.
-• With the mouse everything stays as it was.
+• The picture follows your head more smoothly, without jerks.
+• New in the settings: Smoothness, from following you at once to floating softly after you.
+• The settings window is dark when you use dark mode in Windows.
+• The menu is shorter: the depth is now only in the settings.
 
 **Product features** (≤ 20, each ≤ 200)
 - Gives the wallpaper you already have real depth
@@ -153,7 +151,7 @@ DepthPaper превращает обои в окно. Сдвиньте голо�
 • Когда окна закрывают рабочий стол, компьютер заблокирован или экраны погасли, DepthPaper перестаёт рисовать и выключает камеру.
 • Когда другие программы сильно загружают компьютер, картинка замирает, а потом сама продолжает. Это можно отключить.
 • Всё управление в маленьком значке возле часов: настройки, камера, запуск при входе в Windows.
-• В настройках вы выбираете, насколько картинка сдвигается вслед за головой и насколько она глубокая.
+• В настройках вы выбираете, насколько далеко и насколько плавно картинка сдвигается вслед за головой и насколько она глубокая.
 • Ваши обои не меняются. Закройте DepthPaper, и они снова на месте.
 
 НИЧЕГО НЕ ОТПРАВЛЯЕТ
@@ -170,13 +168,10 @@ DepthPaper превращает обои в окно. Сдвиньте голо�
 DepthPaper бесплатен, исходный код открыт: github.com/nauroman/depthpaper
 
 **Что нового в этой версии** (≤ 1500)
-Версия 1.1
-
-• С камерой экран стал больше похож на окно: картинка ещё и сдвигается вслед за головой и больше не дёргается.
-• Появилось окно настроек: щёлкните значок возле часов и выберите «Настройки». Там можно задать сдвиг и объём картинки.
-• Несколько мониторов с одной фотографией могут показывать её как одну большую картину.
-• Когда другие программы сильно загружают компьютер, DepthPaper встаёт на паузу. Это можно отключить.
-• С мышью всё осталось как прежде.
+• Картинка следует за головой плавнее, без рывков.
+• В настройках появилась плавность: от движения сразу за вами до мягкого скольжения следом.
+• Окно настроек тёмное, если в Windows выбран тёмный режим.
+• Меню стало короче: объём теперь задаётся только в настройках.
 
 **Функции продукта** (≤ 20, каждая ≤ 200)
 - Придаёт глубину обоям, которые у вас уже есть
@@ -209,7 +204,7 @@ How to test (no webcam, account or internet connection is needed):
 1. The desktop needs a picture as wallpaper, such as the Windows default one. On a plain-colour desktop DepthPaper only shows its menu and waits for a picture.
 2. Launch DepthPaper from Start. It asks one question: choose "Follow the mouse pointer".
 3. Wait while it prepares the wallpaper. The first line of the menu says "preparing your picture". This runs neural networks on the PC and is done once per picture: about a minute with a graphics card, about 5 minutes on 4 processor cores without one, longer on a slow virtual machine. The app is not frozen during this time; the ordinary wallpaper stays visible.
-4. The menu then says "following the mouse". Show the desktop (Win+D) and move the mouse slowly from side to side: near things in the picture move more than far ones. "More Depth" makes it stronger; "Settings..." opens a window with sliders for it.
+4. The menu then says "following the mouse". Show the desktop (Win+D) and move the mouse slowly from side to side: near things in the picture move more than far ones. "Settings..." opens a window with sliders for how deep the picture is and how softly it moves.
    If the menu says "paused, the PC is busy", other programs have used 85 % or more of the processor or the graphics card for 5 seconds: the picture goes on when they are done. "Settings..." has a box to switch this off.
 5. With a webcam: choose "Follow My Head (Camera)" in the menu and allow the camera when Windows asks. Sit in front of it, show the desktop and move your head to the side. If the camera is not allowed or missing, the menu says so and the picture follows the mouse.
 6. "Quit DepthPaper" in the menu ends it. The ordinary wallpaper, which DepthPaper never changes, is visible again.
@@ -233,6 +228,6 @@ Source code and privacy policy: https://github.com/nauroman/depthpaper and https
 ## 10. Updates
 
 1. Raise `version` in `Cargo.toml`, run `cargo test --release`, run `packaging\build-store.ps1`.
-2. Partner Center → DepthPaper → **Start update**: replace the package, write "What's new" in both languages, and submit.
+2. Partner Center → DepthPaper → **Start update**: replace the package, write "What's new" in both languages, and submit. (A first submission leaves "What's new" empty.)
 
 The Store updates the app on every PC. DepthPaper closes for that and opens again by itself.

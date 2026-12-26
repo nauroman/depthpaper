@@ -1,41 +1,49 @@
-//! The settings window: how far the picture moves with the head, how deep it is, whether all
-//! monitors share one photo, and whether to pause while the PC is busy. Every change shows on the desktop at once, so there is
-//! nothing to confirm. It lives on the window thread, like the tray icon that opens it.
+//! The settings window: how far the picture moves with the head, how deep it is, how softly it
+//! moves, whether all monitors share one photo, and whether to pause while the PC is busy. Every
+//! change shows on the desktop at once, so there is nothing to confirm. It is dark when the user
+//! has chosen dark apps in Windows, and lives on the window thread, like the tray icon that opens it.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::*;
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::desktop::{self, Command};
 use crate::words::say;
 
-/// How the user likes the picture. Shift and depth in percent, see `app::Settings`.
+/// How the user likes the picture. Shift, depth and smoothness in percent, see `app::Settings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taste {
     pub shift: u32,
     pub depth: u32,
+    pub smooth: u32,
     pub one_scene: bool,
     /// Pause while other programs keep the computer busy.
     pub step_back: bool,
 }
 
 const MOST_SHIFT: u32 = 100;
+const MOST_SMOOTH: u32 = 100;
 pub const MOST_DEPTH: u32 = 200;
+/// The sliders move in steps of ten percent.
+const STEP: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Status {
     taste: Taste,
     /// What the button "Defaults" brings back.
     usual: Taste,
-    /// The picture follows the mouse: then only the depth matters.
+    /// The picture follows the mouse: then the shift does not matter.
     mouse: bool,
     monitors: usize,
     /// A scene is being prepared.
@@ -44,14 +52,23 @@ struct Status {
     paused: bool,
 }
 
-const NOTHING: Taste = Taste { shift: 0, depth: 0, one_scene: false, step_back: false };
+const NOTHING: Taste = Taste { shift: 0, depth: 0, smooth: 0, one_scene: false, step_back: false };
 static NOW: Mutex<Status> = Mutex::new(Status { taste: NOTHING, usual: NOTHING, mouse: false, monitors: 1, preparing: false, paused: false });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// The window is painted dark.
+static DARK: AtomicBool = AtomicBool::new(false);
 
 const CLASS: PCWSTR = w!("DepthPaper.settings");
 const REFRESH: u32 = WM_APP + 1;
 /// Not in the Windows metadata: the position of a slider.
 const TBM_GETPOS: u32 = WM_USER;
+
+// The dark window. Windows has dark buttons and boxes to tick, but no dark sliders.
+const BACK: COLORREF = COLORREF(0x202020);
+const TEXT: COLORREF = COLORREF(0xFFFFFF);
+/// What does not matter now.
+const FAINT: COLORREF = COLORREF(0x808080);
+const GROOVE: COLORREF = COLORREF(0x646464);
 
 const SHIFT_TEXT: i32 = 10;
 const SHIFT: i32 = 11;
@@ -61,6 +78,8 @@ const ONE_SCENE: i32 = 14;
 const STEP_BACK: i32 = 15;
 const NOTE: i32 = 16;
 const DEFAULTS: i32 = 17;
+const SMOOTH_TEXT: i32 = 18;
+const SMOOTH: i32 = 19;
 /// Esc sends this number, Enter the other one.
 const CLOSE: i32 = IDCANCEL.0;
 const ENTER: i32 = IDOK.0;
@@ -85,11 +104,6 @@ pub fn begin(taste: Taste, usual: Taste, monitors: usize) {
     update(|s| (s.taste, s.usual, s.monitors) = (taste, usual, monitors));
 }
 
-/// The taste was changed somewhere else, such as in the menu.
-pub fn set_taste(taste: Taste) {
-    update(|s| s.taste = taste);
-}
-
 pub fn set_state(mouse: bool, preparing: bool, paused: bool) {
     update(|s| (s.mouse, s.preparing, s.paused) = (mouse, preparing, paused));
 }
@@ -109,8 +123,10 @@ fn places(monitors: usize) -> (Vec<(i32, [i32; 4])>, i32) {
         (SHIFT, [left - 8, 38, wide + 16, 32]),
         (DEPTH_TEXT, [left, 84, wide, 20]),
         (DEPTH, [left - 8, 106, wide + 16, 32]),
+        (SMOOTH_TEXT, [left, 152, wide, 20]),
+        (SMOOTH, [left - 8, 174, wide + 16, 32]),
     ];
-    let mut y = 150;
+    let mut y = 218;
     if monitors > 1 {
         all.push((ONE_SCENE, [left, y, wide, 22]));
         y += 28;
@@ -195,6 +211,8 @@ unsafe fn show() -> windows::core::Result<()> {
             (SHIFT, TRACKBAR_CLASSW, "", slider),
             (DEPTH_TEXT, w!("STATIC"), "", plain),
             (DEPTH, TRACKBAR_CLASSW, "", slider),
+            (SMOOTH_TEXT, w!("STATIC"), "", plain),
+            (SMOOTH, TRACKBAR_CLASSW, "", slider),
             (ONE_SCENE, w!("BUTTON"), say("One photo across all monitors", "Одно фото на все мониторы"), tick),
             (STEP_BACK, w!("BUTTON"), say("Pause while other programs keep the PC busy", "Пауза, когда компьютер сильно загружен"), tick),
             (NOTE, w!("STATIC"), "", plain),
@@ -207,13 +225,13 @@ unsafe fn show() -> windows::core::Result<()> {
             let number = Some(HMENU(id as isize as *mut _));
             CreateWindowExW(WINDOW_EX_STYLE(0), class, &HSTRING::from(text), style | WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, Some(h), number, Some(program), None)?;
         }
-        for (id, most) in [(SHIFT, MOST_SHIFT), (DEPTH, MOST_DEPTH)] {
-            tell(h, id, TBM_SETRANGE, 0, (most << 16) as isize);
-            tell(h, id, TBM_SETTICFREQ, most as usize / 10, 0);
-            tell(h, id, TBM_SETPAGESIZE, 0, 10);
+        for (id, most) in [(SHIFT, MOST_SHIFT), (DEPTH, MOST_DEPTH), (SMOOTH, MOST_SMOOTH)] {
+            tell(h, id, TBM_SETRANGE, 0, ((most / STEP) << 16) as isize);
+            tell(h, id, TBM_SETPAGESIZE, 0, 1);
         }
         arrange(h);
         refresh(h);
+        dress(h, wants_dark());
         let _ = ShowWindow(h, SW_SHOW);
         let _ = SetForegroundWindow(h);
         if let Ok(first) = GetDlgItem(Some(h), if NOW.lock().unwrap().mouse { DEPTH } else { SHIFT }) {
@@ -252,21 +270,26 @@ unsafe fn arrange(h: HWND) {
 unsafe fn refresh(h: HWND) {
     unsafe {
         let s = *NOW.lock().unwrap();
-        tell(h, SHIFT, TBM_SETPOS, 1, s.taste.shift as isize);
-        tell(h, DEPTH, TBM_SETPOS, 1, s.taste.depth as isize);
+        for (id, percent) in [(SHIFT, s.taste.shift), (DEPTH, s.taste.depth), (SMOOTH, s.taste.smooth)] {
+            tell(h, id, TBM_SETPOS, 1, mark(percent) as isize);
+        }
         tell(h, ONE_SCENE, BM_SETCHECK, s.taste.one_scene as usize, 0);
         tell(h, STEP_BACK, BM_SETCHECK, s.taste.step_back as usize, 0);
-        for id in [SHIFT_TEXT, SHIFT, ONE_SCENE] {
+        for id in [SHIFT, ONE_SCENE] {
             if let Ok(c) = GetDlgItem(Some(h), id) {
                 let _ = EnableWindow(c, !s.mouse);
             }
+        }
+        // It becomes faint, see `paper`.
+        if let Ok(c) = GetDlgItem(Some(h), SHIFT_TEXT) {
+            let _ = InvalidateRect(Some(c), None, true);
         }
         let note = if s.paused {
             say("Paused: other programs keep the PC busy.", "Сейчас пауза: компьютер занят другими программами.")
         } else if s.preparing {
             say("Preparing the picture, this takes about a minute\u{2026}", "Готовлю картинку, это займёт около минуты\u{2026}")
         } else if s.mouse {
-            say("The picture follows the mouse: only the depth matters.", "Картинка следует за мышью: действует только объём.")
+            say("The picture follows the mouse, so it only turns.", "Картинка следует за мышью, поэтому только поворачивается.")
         } else {
             ""
         };
@@ -278,21 +301,36 @@ unsafe fn refresh(h: HWND) {
 unsafe fn name(h: HWND, t: Taste) {
     let shift = say("How far the picture moves with your head", "Сдвиг картинки вслед за головой");
     let depth = say("Depth: near things against far ones", "Объём: разница ближнего и дальнего");
+    let smooth = say("Smoothness: how softly the picture moves", "Плавность: насколько мягко движется картинка");
     unsafe {
         let _ = SetDlgItemTextW(h, SHIFT_TEXT, &HSTRING::from(format!("{shift}: {} %", t.shift)));
         let _ = SetDlgItemTextW(h, DEPTH_TEXT, &HSTRING::from(format!("{depth}: {} %", t.depth)));
+        let _ = SetDlgItemTextW(h, SMOOTH_TEXT, &HSTRING::from(format!("{smooth}: {} %", t.smooth)));
     }
+}
+
+/// The mark of a slider that is nearest to a value.
+fn mark(percent: u32) -> u32 {
+    (percent + STEP / 2) / STEP
+}
+
+/// The value of a slider at this mark. A value between two marks, such as one from an earlier
+/// version, stays until its own slider is moved.
+fn value(at: u32, before: u32) -> u32 {
+    if at == mark(before) { before } else { at * STEP }
 }
 
 /// The user has moved or ticked something.
 unsafe fn changed(h: HWND) {
     unsafe {
+        let slider = |id, before| value(tell(h, id, TBM_GETPOS, 0, 0) as u32, before);
         let taste = {
             let mut now = NOW.lock().unwrap();
             let one_scene = if now.monitors > 1 { tell(h, ONE_SCENE, BM_GETCHECK, 0, 0) == 1 } else { now.taste.one_scene };
             let taste = Taste {
-                shift: tell(h, SHIFT, TBM_GETPOS, 0, 0) as u32,
-                depth: tell(h, DEPTH, TBM_GETPOS, 0, 0) as u32,
+                shift: slider(SHIFT, now.taste.shift),
+                depth: slider(DEPTH, now.taste.depth),
+                smooth: slider(SMOOTH, now.taste.smooth),
                 one_scene,
                 step_back: tell(h, STEP_BACK, BM_GETCHECK, 0, 0) == 1,
             };
@@ -307,15 +345,186 @@ unsafe fn changed(h: HWND) {
     }
 }
 
+// ---------------------------------------------------------------- dark and light
+
+/// Whether the user has chosen dark apps in the Windows settings. A contrast theme has colours of
+/// its own, which count more.
+fn wants_dark() -> bool {
+    if let Ok(theme) = std::env::var("DEPTHPAPER_THEME") {
+        return theme == "dark";
+    }
+    unsafe {
+        let mut c = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+        let known = SystemParametersInfoW(SPI_GETHIGHCONTRAST, c.cbSize, Some(&mut c as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        if known.is_ok() && c.dwFlags.contains(HCF_HIGHCONTRASTON) {
+            return false;
+        }
+        let (mut light, mut size) = (1u32, 4u32);
+        let _ = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut light as *mut _ as *mut _),
+            Some(&mut size),
+        );
+        light == 0
+    }
+}
+
+/// Makes the window dark or light.
+unsafe fn dress(h: HWND, dark: bool) {
+    unsafe {
+        DARK.store(dark, Ordering::Relaxed);
+        let on = BOOL::from(dark);
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as *const _, size_of::<BOOL>() as u32);
+        for id in [SHIFT, DEPTH, SMOOTH, ONE_SCENE, STEP_BACK, DEFAULTS, CLOSE] {
+            if let Ok(c) = GetDlgItem(Some(h), id) {
+                let _ = SetWindowTheme(c, if dark { w!("DarkMode_Explorer") } else { PCWSTR::null() }, PCWSTR::null());
+            }
+        }
+        let _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+}
+
+fn dark_paper() -> HBRUSH {
+    static BRUSH: OnceLock<isize> = OnceLock::new();
+    HBRUSH(*BRUSH.get_or_init(|| unsafe { CreateSolidBrush(BACK).0 as isize }) as *mut _)
+}
+
+/// The colours for a control that Windows is about to paint, and what to paint it on.
+unsafe fn paper(dc: HDC, id: i32) -> HBRUSH {
+    let faint = id == SHIFT_TEXT && NOW.lock().unwrap().mouse;
+    unsafe {
+        if DARK.load(Ordering::Relaxed) {
+            SetTextColor(dc, if faint { FAINT } else { TEXT });
+            SetBkColor(dc, BACK);
+            return dark_paper();
+        }
+        SetTextColor(dc, COLORREF(GetSysColor(if faint { COLOR_GRAYTEXT } else { COLOR_BTNTEXT })));
+        SetBkColor(dc, COLORREF(GetSysColor(COLOR_BTNFACE)));
+        GetSysColorBrush(COLOR_BTNFACE)
+    }
+}
+
+/// Paints in the dark window what Windows would paint for a light one.
+unsafe fn paint(h: HWND, d: &NMCUSTOMDRAW) -> u32 {
+    let id = d.hdr.idFrom as i32;
+    unsafe {
+        match (d.dwDrawStage, id) {
+            (CDDS_PREPAINT, SHIFT | DEPTH | SMOOTH) => return CDRF_NOTIFYITEMDRAW,
+            (CDDS_PREPAINT, ONE_SCENE | STEP_BACK) => box_to_tick(h, id, d),
+            (CDDS_ITEMPREPAINT, SHIFT | DEPTH | SMOOTH) => slider_part(h, id, d),
+            _ => return CDRF_DODEFAULT,
+        }
+    }
+    CDRF_SKIPDEFAULT
+}
+
+unsafe fn slider_part(h: HWND, id: i32, d: &NMCUSTOMDRAW) {
+    unsafe {
+        let dpi = GetDpiForWindow(h) as i32;
+        let scaled = |v: i32| (v * dpi / 96).max(1);
+        let fill = |r: RECT, c: COLORREF| {
+            SetDCBrushColor(d.hdc, c);
+            FillRect(d.hdc, &r, HBRUSH(GetStockObject(DC_BRUSH).0));
+        };
+        match d.dwItemSpec as u32 {
+            TBCD_CHANNEL => fill(d.rc, GROOVE),
+            TBCD_TICS => {
+                let (mut groove, mut thumb) = (RECT::default(), RECT::default());
+                tell(h, id, TBM_GETCHANNELRECT, 0, &mut groove as *mut _ as isize);
+                tell(h, id, TBM_GETTHUMBRECT, 0, &mut thumb as *mut _ as isize);
+                let half = (thumb.right - thumb.left) / 2;
+                let (first, last) = (groove.left + half, groove.right - half - 1);
+                let marks = tell(h, id, TBM_GETRANGEMAX, 0, 0) as i32;
+                for i in 0..=marks {
+                    let left = first + (last - first) * i / marks;
+                    let top = thumb.bottom + scaled(1);
+                    fill(RECT { left, top, right: left + scaled(1), bottom: top + scaled(3) }, GROOVE);
+                }
+            }
+            TBCD_THUMB => {
+                let colour = if !IsWindowEnabled(d.hdr.hwndFrom).as_bool() {
+                    GROOVE
+                } else if d.uItemState.contains(CDIS_SELECTED) {
+                    COLORREF(0xCCCCCC)
+                } else {
+                    COLORREF(GetSysColor(COLOR_HIGHLIGHT))
+                };
+                SetDCBrushColor(d.hdc, colour);
+                let old = [SelectObject(d.hdc, GetStockObject(DC_BRUSH)), SelectObject(d.hdc, GetStockObject(NULL_PEN))];
+                let round = scaled(4);
+                let _ = RoundRect(d.hdc, d.rc.left, d.rc.top, d.rc.right + 1, d.rc.bottom + 1, round, round);
+                for o in old {
+                    SelectObject(d.hdc, o);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Windows has a dark box, but writes its text in black.
+unsafe fn box_to_tick(h: HWND, id: i32, d: &NMCUSTOMDRAW) {
+    unsafe {
+        let is = |s| d.uItemState.contains(s);
+        let dpi = GetDpiForWindow(h);
+        FillRect(d.hdc, &d.rc, dark_paper());
+        let first = if tell(h, id, BM_GETCHECK, 0, 0) == 1 { CBS_CHECKEDNORMAL.0 } else { CBS_UNCHECKEDNORMAL.0 };
+        let look = first + if is(CDIS_DISABLED) { 3 } else if is(CDIS_SELECTED) { 2 } else { is(CDIS_HOT) as i32 };
+        let theme = OpenThemeDataForDpi(Some(d.hdr.hwndFrom), w!("Button"), dpi);
+        let side = GetThemePartSize(theme, Some(d.hdc), BP_CHECKBOX.0, look, None, TS_DRAW).map_or(13 * dpi as i32 / 96, |s| s.cx);
+        let top = (d.rc.top + d.rc.bottom - side) / 2;
+        let _ = DrawThemeBackground(theme, d.hdc, BP_CHECKBOX.0, look, &RECT { left: d.rc.left, top, right: d.rc.left + side, bottom: top + side }, None);
+        let _ = CloseThemeData(theme);
+
+        let mut text = [0u16; 200];
+        let n = GetDlgItemTextW(h, id, &mut text) as usize;
+        let mut r = RECT { left: d.rc.left + side + 4 * dpi as i32 / 96, ..d.rc };
+        let old = SelectObject(d.hdc, HGDIOBJ(GetWindowLongPtrW(h, GWLP_USERDATA) as *mut _));
+        SetBkMode(d.hdc, TRANSPARENT);
+        SetTextColor(d.hdc, if is(CDIS_DISABLED) { FAINT } else { TEXT });
+        DrawTextW(d.hdc, &mut text[..n], &mut r, DT_SINGLELINE | DT_VCENTER);
+        if is(CDIS_FOCUS) && is(CDIS_SHOWKEYBOARDCUES) {
+            DrawTextW(d.hdc, &mut text[..n], &mut r, DT_SINGLELINE | DT_CALCRECT);
+            let frame = RECT { left: r.left - 2, top: d.rc.top, right: r.right + 2, bottom: d.rc.bottom };
+            let _ = DrawFocusRect(d.hdc, &frame);
+        }
+        SelectObject(d.hdc, old);
+    }
+}
+
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        let dark = DARK.load(Ordering::Relaxed);
         match msg {
+            WM_ERASEBKGND if dark => {
+                let mut all = RECT::default();
+                let _ = GetClientRect(h, &mut all);
+                FillRect(HDC(wp.0 as *mut _), &all, dark_paper());
+                return LRESULT(1);
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+                return LRESULT(paper(HDC(wp.0 as *mut _), GetDlgCtrlID(HWND(lp.0 as *mut _))).0 as isize);
+            }
+            WM_NOTIFY if dark && (*(lp.0 as *const NMHDR)).code == NM_CUSTOMDRAW => {
+                return LRESULT(paint(h, &*(lp.0 as *const NMCUSTOMDRAW)) as isize);
+            }
+            WM_SETTINGCHANGE => {
+                let now = wants_dark();
+                if now != dark {
+                    dress(h, now);
+                }
+                return DefWindowProcW(h, msg, wp, lp);
+            }
             WM_HSCROLL => changed(h),
             WM_COMMAND => match (wp.0 & 0xFFFF) as i32 {
                 ONE_SCENE | STEP_BACK => changed(h),
                 DEFAULTS => {
                     let usual = NOW.lock().unwrap().usual;
-                    set_taste(usual);
+                    update(|s| s.taste = usual);
                     desktop::send(Command::Taste(usual));
                 }
                 CLOSE | ENTER => {
@@ -336,5 +545,19 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             _ => return DefWindowProcW(h, msg, wp, lp),
         }
         LRESULT(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sliders_move_in_steps_of_ten() {
+        assert_eq!((mark(0), mark(14), mark(15), mark(200)), (0, 1, 2, 20));
+        assert_eq!(value(3, 20), 30);
+        // Another slider was moved: this value keeps what an earlier version allowed.
+        assert_eq!(value(mark(37), 37), 37);
+        assert_eq!(value(3, 37), 30);
     }
 }

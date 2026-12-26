@@ -47,7 +47,7 @@ def look(title):
 def menu(title, lang):
     return f"""<div class="shot" style="padding-bottom:0"><h1>{title}</h1><div class="screen" style="margin-top:58px"><div class="in">
 <img src="{SRC}/view-centre.webp" width="1420" height="799">
-<img class="menu" src="{SRC}/menu-{lang}.png" style="position:absolute;right:52px;bottom:66px;height:605px">
+<img class="menu" src="{SRC}/menu-{lang}.png" style="position:absolute;right:52px;bottom:66px;height:515px">
 <div class="bar" style="height:52px;padding:0 26px;gap:22px;font-size:20px"><img src="{ICON}" width="28" height="28"><span>9:41</span></div>
 </div></div></div>"""
 

@@ -31,8 +31,6 @@ const CAMERA_ACCESS: &str = "x-apple.systempreferences:com.apple.preference.secu
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Recenter,
-    Deeper,
-    Flatter,
     /// From the settings window.
     Taste(options::Taste),
     /// Follow the head with the camera, or the mouse.
@@ -281,8 +279,6 @@ impl Delegate {
         }
         add(4, say("I'm Sitting in the Centre Now", "Сейчас я сижу по центру"), !mouse && state == State::Camera, false);
         line();
-        add(5, say("More Depth", "Глубже"), true, false);
-        add(6, say("Less Depth", "Площе"), true, false);
         add(14, say("Settings\u{2026}", "Настройки\u{2026}"), true, false);
         add(7, say("Choose a Picture\u{2026}", "Выбрать фотографию\u{2026}"), true, false);
         add(8, say("Wallpaper Settings\u{2026}", "Настройки обоев\u{2026}"), true, false);
@@ -306,8 +302,6 @@ fn chosen(mtm: MainThreadMarker, id: isize) {
         2 => _ = send(Command::UseCamera(false)),
         3 => open_page(CAMERA_ACCESS),
         4 => _ = send(Command::Recenter),
-        5 => _ = send(Command::Deeper),
-        6 => _ = send(Command::Flatter),
         7 => choose_picture(mtm),
         8 => open_page(WALLPAPERS),
         9 => start_with_windows(!autostart::is_on()),

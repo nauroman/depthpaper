@@ -1,5 +1,5 @@
-//! The settings window: how far the picture moves with the head, how deep it is, whether all
-//! monitors share one photo, and whether to pause while the Mac is busy. Every change shows on
+//! The settings window: how far the picture moves with the head, how deep it is, how softly it
+//! moves, whether all monitors share one photo, and whether to pause while the Mac is busy. Every change shows on
 //! the desktop at once, so there is nothing to confirm. It is made when it is first opened and
 //! then only hidden and shown again.
 
@@ -20,25 +20,29 @@ use objc2_foundation::{NSEdgeInsets, NSObject, NSObjectProtocol, NSString, ns_st
 use crate::menu::{self, Command};
 use crate::words::say;
 
-/// How the user likes the picture. Shift and depth in percent, see `app::Settings`.
+/// How the user likes the picture. Shift, depth and smoothness in percent, see `app::Settings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taste {
     pub shift: u32,
     pub depth: u32,
+    pub smooth: u32,
     pub one_scene: bool,
     /// Pause while other programs keep the computer busy.
     pub step_back: bool,
 }
 
 const MOST_SHIFT: u32 = 100;
+const MOST_SMOOTH: u32 = 100;
 pub const MOST_DEPTH: u32 = 200;
+/// The sliders move in steps of ten percent.
+const STEP: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Status {
     taste: Taste,
     /// What the button "Defaults" brings back.
     usual: Taste,
-    /// The picture follows the mouse: then only the depth matters.
+    /// The picture follows the mouse: then the shift does not matter.
     mouse: bool,
     monitors: usize,
     /// A scene is being prepared.
@@ -47,7 +51,7 @@ struct Status {
     paused: bool,
 }
 
-const NOTHING: Taste = Taste { shift: 0, depth: 0, one_scene: false, step_back: false };
+const NOTHING: Taste = Taste { shift: 0, depth: 0, smooth: 0, one_scene: false, step_back: false };
 static NOW: Mutex<Status> = Mutex::new(Status { taste: NOTHING, usual: NOTHING, mouse: false, monitors: 1, preparing: false, paused: false });
 static PANEL: OnceLock<MainThreadBound<Panel>> = OnceLock::new();
 
@@ -80,11 +84,6 @@ pub fn begin(taste: Taste, usual: Taste, monitors: usize) {
     update(|s| (s.taste, s.usual, s.monitors) = (taste, usual, monitors));
 }
 
-/// The taste was changed somewhere else, such as in the menu.
-pub fn set_taste(taste: Taste) {
-    update(|s| s.taste = taste);
-}
-
 pub fn set_state(mouse: bool, preparing: bool, paused: bool) {
     update(|s| (s.mouse, s.preparing, s.paused) = (mouse, preparing, paused));
 }
@@ -95,6 +94,8 @@ struct Panel {
     shift: Retained<NSSlider>,
     depth_text: Retained<NSTextField>,
     depth: Retained<NSSlider>,
+    smooth_text: Retained<NSTextField>,
+    smooth: Retained<NSSlider>,
     one_scene: Retained<NSButton>,
     step_back: Retained<NSButton>,
     note: Retained<NSTextField>,
@@ -122,7 +123,7 @@ define_class!(
         #[unsafe(method(defaults:))]
         fn defaults(&self, _: &AnyObject) {
             let usual = now().usual;
-            set_taste(usual);
+            update(|s| s.taste = usual);
             menu::send(Command::Taste(usual));
         }
 
@@ -164,7 +165,8 @@ impl Panel {
             let s = unsafe {
                 NSSlider::sliderWithValue_minValue_maxValue_target_action(0.0, 0.0, most as f64, Some(&target), Some(sel!(changed:)), mtm)
             };
-            s.setNumberOfTickMarks(11);
+            s.setNumberOfTickMarks((most / STEP + 1) as isize);
+            s.setAllowsTickMarkValuesOnly(true);
             s.setAccessibilityLabel(Some(&NSString::from_str(name)));
             s.widthAnchor().constraintEqualToConstant(WIDE).setActive(true);
             s
@@ -176,8 +178,9 @@ impl Panel {
             NSButton::buttonWithTitle_target_action(&NSString::from_str(text), Some(&target), Some(action), mtm)
         };
 
-        let (shift_text, depth_text, note) = (text(), text(), text());
+        let (shift_text, depth_text, smooth_text, note) = (text(), text(), text(), text());
         let (shift, depth) = (slider(MOST_SHIFT, shift_name()), slider(MOST_DEPTH, depth_name()));
+        let smooth = slider(MOST_SMOOTH, smooth_name());
         let one_scene = tick(say("One photo across all monitors", "Одно фото на все мониторы"));
         one_scene.setHidden(now().monitors < 2);
         let step_back = tick(say("Pause while other programs keep the Mac busy", "Пауза, когда компьютер сильно загружен"));
@@ -197,11 +200,13 @@ impl Panel {
         all.setAlignment(NSLayoutAttribute::Leading);
         all.setSpacing(8.0);
         all.setEdgeInsets(NSEdgeInsets { top: 18.0, left: 20.0, bottom: 18.0, right: 20.0 });
-        let rows: [(&NSView, f64); 8] = [
+        let rows: [(&NSView, f64); 10] = [
             (&shift_text, 4.0),
             (&shift, 18.0),
             (&depth_text, 4.0),
             (&depth, 18.0),
+            (&smooth_text, 4.0),
+            (&smooth, 18.0),
             (&one_scene, 8.0),
             (&step_back, 12.0),
             (&note, 12.0),
@@ -235,14 +240,15 @@ impl Panel {
                 y: free.origin.y + free.size.height - 16.0,
             });
         }
-        Self { window, shift_text, shift, depth_text, depth, one_scene, step_back, note, _target: target }
+        Self { window, shift_text, shift, depth_text, depth, smooth_text, smooth, one_scene, step_back, note, _target: target }
     }
 
     /// Shows what is set.
     fn refresh(&self) {
         let s = now();
-        self.shift.setIntegerValue(s.taste.shift as isize);
-        self.depth.setIntegerValue(s.taste.depth as isize);
+        for (slider, percent) in [(&self.shift, s.taste.shift), (&self.depth, s.taste.depth), (&self.smooth, s.taste.smooth)] {
+            slider.setIntegerValue((mark(percent) * STEP) as isize);
+        }
         let state = |on| if on { NSControlStateValueOn } else { NSControlStateValueOff };
         self.one_scene.setState(state(s.taste.one_scene));
         self.step_back.setState(state(s.taste.step_back));
@@ -253,7 +259,7 @@ impl Panel {
         } else if s.preparing {
             say("Preparing the picture, this takes some minutes\u{2026}", "Готовлю картинку, это займёт несколько минут\u{2026}")
         } else if s.mouse {
-            say("The picture follows the mouse: only the depth matters.", "Картинка следует за мышью: действует только объём.")
+            say("The picture follows the mouse, so it only turns.", "Картинка следует за мышью, поэтому только поворачивается.")
         } else {
             ""
         }));
@@ -263,15 +269,18 @@ impl Panel {
     fn name(&self, t: Taste) {
         self.shift_text.setStringValue(&NSString::from_str(&format!("{}: {} %", shift_name(), t.shift)));
         self.depth_text.setStringValue(&NSString::from_str(&format!("{}: {} %", depth_name(), t.depth)));
+        self.smooth_text.setStringValue(&NSString::from_str(&format!("{}: {} %", smooth_name(), t.smooth)));
     }
 
     /// The user has moved or ticked something.
     fn changed(&self) {
-        let percent = |s: &NSSlider| s.doubleValue().round().max(0.0) as u32;
+        let before = now().taste;
+        let slider = |s: &NSSlider, before| value(mark(s.doubleValue().round().max(0.0) as u32), before);
         let ticked = |b: &NSButton| b.state() == NSControlStateValueOn;
         let taste = Taste {
-            shift: percent(&self.shift),
-            depth: percent(&self.depth),
+            shift: slider(&self.shift, before.shift),
+            depth: slider(&self.depth, before.depth),
+            smooth: slider(&self.smooth, before.smooth),
             one_scene: ticked(&self.one_scene),
             step_back: ticked(&self.step_back),
         };
@@ -282,10 +291,39 @@ impl Panel {
     }
 }
 
+/// The mark of a slider that is nearest to a value.
+fn mark(percent: u32) -> u32 {
+    (percent + STEP / 2) / STEP
+}
+
+/// The value of a slider at this mark. A value between two marks, such as one from an earlier
+/// version, stays until its own slider is moved.
+fn value(at: u32, before: u32) -> u32 {
+    if at == mark(before) { before } else { at * STEP }
+}
+
 fn shift_name() -> &'static str {
     say("How far the picture moves with your head", "Сдвиг картинки вслед за головой")
 }
 
 fn depth_name() -> &'static str {
     say("Depth: near things against far ones", "Объём: разница ближнего и дальнего")
+}
+
+fn smooth_name() -> &'static str {
+    say("Smoothness: how softly the picture moves", "Плавность: насколько мягко движется картинка")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sliders_move_in_steps_of_ten() {
+        assert_eq!((mark(0), mark(14), mark(15), mark(200)), (0, 1, 2, 20));
+        assert_eq!(value(3, 20), 30);
+        // Another slider was moved: this value keeps what an earlier version allowed.
+        assert_eq!(value(mark(37), 37), 37);
+        assert_eq!(value(3, 37), 30);
+    }
 }

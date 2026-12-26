@@ -284,48 +284,23 @@ fn bench(mut a: Args) -> Result<()> {
     Ok(())
 }
 
-/// Searches filter settings on recordings made with DEPTHPAPER_TRACE (see app.rs).
+/// Shows on recordings made with DEPTHPAPER_TRACE (see app.rs) what the smoothness does.
 fn tune(mut a: Args) -> Result<()> {
     use motion::{Following, Sample, replay};
-    use rayon::prelude::*;
-    let mut traces: Vec<Vec<Sample>> = vec![];
     while let Some(file) = a.next() {
         let read = |l: &str| -> Result<Sample> {
             let v: Vec<f64> = l.split(',').map(|s| s.parse()).collect::<Result<_, _>>()?;
             let [t, ready, x, y, z] = v[..] else { bail!("damaged recording") };
             Ok((t, ready, Eye { x: x as f32, y: y as f32, z: z as f32 }))
         };
-        traces.push(std::fs::read_to_string(file)?.lines().map(read).collect::<Result<_>>()?);
-    }
-    let everything: Vec<&[Sample]> = traces.iter().map(|t| &t[..]).collect();
-    println!("current settings: {:?}", Following::default());
-    for (i, t) in everything.iter().enumerate() {
-        println!("  recording {}: {:.2?}", i + 1, replay(t, app::LEAD, Following::default()));
-    }
-    // Smoothness and accuracy pull in opposite directions; `spring` is the balance between
-    // them. For each balance the other settings are chosen as well as possible.
-    // A still head must not tremble; `still_head_does_not_tremble` watches over `calm`.
-    for spring in [2.0, 2.5, 3.0, 3.5, 4.5] {
-        let mut all = vec![];
-        for noise in [0.3, 0.55, 0.9] {
-            for accel in [300.0, 500.0, 1000.0] {
-                for lasts in [0.08, 0.2, 0.6] {
-                    for sure in [25.0, 40.0, 55.0] {
-                        for trust in [0.6, 0.7, 0.8, 1.0] {
-                            all.push(Following { noise, accel, lasts, spring, sure, trust, ..Default::default() });
-                        }
-                    }
-                }
-            }
-        }
-        let cost = |f: &Following| -> f64 {
-            let one = |s: motion::Score| s.moving[0] + 0.5 * s.moving[1] + 0.5 * s.still[1] + 3.0 * s.rough;
-            everything.iter().map(|h| one(replay(h, app::LEAD, *f))).sum()
-        };
-        let (c, f) = all.par_iter().map(|f| (cost(f), *f)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-        println!("cost {c:.1}: {f:?}");
-        for (i, trace) in everything.iter().enumerate() {
-            println!("  recording {}: {:.2?}", i + 1, replay(trace, app::LEAD, f));
+        let trace: Vec<Sample> = std::fs::read_to_string(&file)?.lines().map(read).collect::<Result<_>>()?;
+        println!("{file}");
+        for smooth in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let s = replay(&trace, app::LEAD, Following { smooth, ..Default::default() });
+            println!(
+                "  smoothness {:3.0} %: {:3.0} ms late, speed trembles by {:4.1} mm/s (the head by {:4.1})",
+                smooth * 100.0, s.late, s.shake, s.head
+            );
         }
     }
     Ok(())
