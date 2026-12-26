@@ -10,20 +10,50 @@ concurrency:
   cancel-in-progress: true
 jobs:
   probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        # network: does the work of the depth network stop the drawing?
+        # scene: does a real scene, prepared without the graphics chip, stop it?
+        what: [network, scene]
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 40
+    env:
+      DEPTHPAPER_ROOT: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          sw_vers; sysctl -n machdep.cpu.brand_string; system_profiler SPDisplaysDataType
+      - name: Build
+        run: |
           rustup toolchain install stable --profile minimal && rustup default stable
+          (bash packaging/mac/fetch.sh; bash scripts/fetch-models.sh) > fetch.txt 2>&1 &
           cargo test --locked --bin depthpaper-engine --no-run 2>&1 | tail -3
-      - name: Drawing while the display sleeps
+          cargo build --locked --bin depthpaper-engine 2>&1 | tail -1
+          wait; tail -3 fetch.txt; ls -la models runtime
+      - name: Probe
+        env:
+          WHAT: ${{ matrix.what }}
         run: |
           set +e
           test=$(ls -t target/debug/deps/depthpaper_engine-* target/debug/build/depthpaper/*/out/depthpaper_engine-* 2>/dev/null | grep -v '\.' | head -1)
-          probe() { PROBE=full "$test" probe --nocapture --test-threads 1 2>&1 | grep PROBE; }
-          pmset -g custom | grep -i sleep
-          echo '== awake'; caffeinate -u -t 2; probe
-          echo '== asleep'; pmset displaysleepnow; sleep 10; pmset -g log | grep -i 'display is turned' | tail -2; probe
-          echo '== awake again'; caffeinate -u -t 5; sleep 3; pmset -g log | grep -i 'display is turned' | tail -1; probe
+          engine=$PWD/target/debug/depthpaper-engine
+          full() { PROBE=full "$test" probe --nocapture --test-threads 1 2>&1 | grep 'PROBE.*eye' | sed -n '1p;4p'; }
+          # An empty screen makes a small file.
+          screen() { screencapture -x screen.png; echo "screen: $(stat -f %z screen.png) bytes, $(sysctl -n vm.swapusage)"; }
+          views() {
+            rm -rf views; time "$engine" snapshot --size 1024x768 --out views tests/data/astronaut.png 0,0,600 -120,0,600 120,0,600
+            stat -f '%z %N' views/*
+          }
+          echo '== at the start'; screen; full
+          if [ "$WHAT" = network ]; then
+            PROBE=net /usr/bin/time -l "$test" probe --nocapture --test-threads 1 2>&1 | grep 'PROBE\|panicked\|maximum resident\|peak memory'
+            echo '== after the network'; screen; full
+          else
+            time DEPTHPAPER_NO_GPU=1 "$engine" build --size 1024x768 tests/data/astronaut.png 2>&1
+            echo '== the scene is there'; screen; full
+            views
+            echo '== after the scene'; screen; full
+          fi
+      - name: What macOS says about it
+        if: always()
+        run: |
+          log show --last 25m --style compact --predicate '(process == "kernel" AND (eventMessage CONTAINS[c] "gpu" OR eventMessage CONTAINS "AGX" OR eventMessage CONTAINS "ParavirtGPU" OR eventMessage CONTAINS[c] "memorystatus")) OR eventMessage CONTAINS[c] "command buffer" OR eventMessage CONTAINS[c] "GPU Timeout" OR eventMessage CONTAINS[c] "GPU Hang" OR (process == "WindowServer" AND messageType == 16)' 2>/dev/null | grep -v 'IOSurfaceParavirt' | cut -c1-330 | head -120

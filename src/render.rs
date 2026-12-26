@@ -402,6 +402,29 @@ mod tests {
             fn flush(&self) {}
         }
         let Ok(kind) = std::env::var("PROBE") else { return };
+        if kind == "net" {
+            // Draws after every use of the depth network, each time on a new connection.
+            let draw = |after: usize| {
+                let t = std::time::Instant::now();
+                let gpu = Gpu::new(instance(), None).unwrap();
+                let r = Renderer::new(&gpu, Offscreen::FORMAT, &picture());
+                let target = Offscreen::new(&gpu, 1024, 768);
+                r.draw(&gpu, target.view(), &Look::relief([600.0, 450.0], 1.0), Eye { x: 60.0, y: 0.0, z: 600.0 });
+                let i = target.read(&gpu).unwrap();
+                println!("PROBE net: after {after} uses: {:.2} s, {:?} {:?}", t.elapsed().as_secs_f32(), i.get_pixel(50, 40).0, i.get_pixel(512, 384).0);
+            };
+            draw(0);
+            let mut s = crate::nn::open(&crate::nn::model_path("da-v3-mono-large_fp16_opset21_optimized.onnx"), crate::nn::Device::Gpu).unwrap();
+            println!("PROBE net: the network is loaded");
+            draw(0);
+            for n in 1..=21 {
+                let t = std::time::Instant::now();
+                let r = crate::scene::probe_depth(&mut s);
+                println!("PROBE net: use {n}: {:.1} s {}", t.elapsed().as_secs_f32(), r.err().map_or(String::new(), |e| format!("{e:#}")));
+                draw(n);
+            }
+            return;
+        }
         if kind == "source" {
             let _ = log::set_logger(&Out);
             log::set_max_level(log::LevelFilter::Debug);
