@@ -91,7 +91,7 @@ The Store replaces the package. For that, Windows closes the program with a Rest
 | `settings.json` | `LocalState` of the package | the project folder |
 | Scenes and `run.log` | `LocalCache\cache` of the package | `cache` in the project folder |
 
-The settings window (`options.rs`, opened from the menu of the icon) changes the shift, the depth, the smoothness, `one_scene` and `step_back`. `settings.json` may contain:
+The settings window (`options.rs`, opened from the menu of the icon) changes the shift, the depth and the smoothness in steps of 10 %, `one_scene` and `step_back`. It is dark or light like the apps of Windows. `settings.json` may contain:
 
 - `follow`: `camera` or `mouse`;
 - `camera`: part of the name of the camera, empty = the first real one;
@@ -120,7 +120,7 @@ The settings window (`options.rs`, opened from the menu of the icon) changes the
 | `… latency --out file.csv` | the desktop gets brighter and darker and the camera records it: this measures the delay |
 | `… snapshot`, `… bench` | pictures for given positions of the eyes, and the speed of drawing; `--window` as with the camera, otherwise as with the mouse |
 
-For tests: `DEPTHPAPER_NO_GPU=1` prepares photos on the processor, `DEPTHPAPER_CPU_THREADS=8` limits its threads, `DEPTHPAPER_LANGUAGE=ru` or `en` sets the language, `DEPTHPAPER_BUSY=60` makes the pause begin at 60 % load.
+For tests: `DEPTHPAPER_NO_GPU=1` prepares photos on the processor, `DEPTHPAPER_CPU_THREADS=8` limits its threads, `DEPTHPAPER_LANGUAGE=ru` or `en` sets the language, `DEPTHPAPER_THEME=dark` or `light` the colours of the settings window, `DEPTHPAPER_BUSY=60` makes the pause begin at 60 % load.
 
 ## Measured in December 2026
 

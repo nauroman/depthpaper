@@ -949,12 +949,6 @@ pub fn run(o: RunOptions) -> Result<()> {
                     break 'main;
                 }
                 Command::Recenter => *shared.centre.lock().unwrap() = Centre::new(),
-                Command::Deeper | Command::Flatter => {
-                    let k = if c == Command::Deeper { 1.25 } else { 0.8 };
-                    set.depth = (set.depth * k).clamp(0.4, 2.0);
-                    save = true;
-                    options::set_taste(set.taste());
-                }
                 // Many of them come while a slider is dragged.
                 Command::Taste(t) => {
                     (set.shift, set.depth, set.smooth) = (t.shift as f32 / 100.0, t.depth as f32 / 100.0, t.smooth as f32 / 100.0);

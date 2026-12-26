@@ -180,8 +180,6 @@ pub fn cursor() -> (i32, i32) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Recenter,
-    Deeper,
-    Flatter,
     /// Chosen in the settings window.
     Taste(options::Taste),
     /// Follow the head with the camera, or the mouse.
@@ -410,9 +408,7 @@ unsafe fn menu(h: HWND) {
         let centre = if mouse || state != State::Camera { MF_GRAYED } else { MENU_ITEM_FLAGS(0) };
         add(4, say("I'm Sitting in the Centre Now", "Сейчас я сижу по центру"), centre);
         line();
-        add(5, say("More Depth", "Глубже"), MENU_ITEM_FLAGS(0));
-        add(6, say("Less Depth", "Площе"), MENU_ITEM_FLAGS(0));
-        add(12, say("Settings\u{2026}", "Настройки\u{2026}"), MENU_ITEM_FLAGS(0));
+        add(5, say("Settings\u{2026}", "Настройки\u{2026}"), MENU_ITEM_FLAGS(0));
         add(7, say("Change Wallpaper\u{2026}", "Сменить обои\u{2026}"), MENU_ITEM_FLAGS(0));
         line();
         add(8, say("Open at Sign-in", "Открывать при входе в Windows"), ticked(with_windows));
@@ -431,14 +427,12 @@ unsafe fn menu(h: HWND) {
             2 => send(Command::UseCamera(false)),
             3 => open_page(CAMERA_ACCESS),
             4 => send(Command::Recenter),
-            5 => send(Command::Deeper),
-            6 => send(Command::Flatter),
+            5 => options::open(),
             7 => open_page(WALLPAPERS),
             8 => start_with_windows(!with_windows),
             9 => open_page(PRIVACY),
             10 => open_page(WEBSITE),
             11 => send(Command::Quit),
-            12 => options::open(),
             _ => {}
         }
     }
