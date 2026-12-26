@@ -29,7 +29,7 @@ pub const SCENE_VERSION: u32 = 7;
 /// Nearness jump that counts as an object edge.
 const EDGE: f32 = 0.045;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BuildOptions {
     pub screen_w: usize,
     pub screen_h: usize,
@@ -54,13 +54,18 @@ pub enum Painter {
 
 impl BuildOptions {
     pub fn for_screen(w: usize, h: usize) -> Self {
+        Self::for_screens(w, h, w)
+    }
+
+    /// Several screens that show one scene together; `one`: width of a single one.
+    pub fn for_screens(w: usize, h: usize, one: usize) -> Self {
         let m = |v: f32| (v / 8.0).round() as usize * 8;
         Self {
             screen_w: w,
             screen_h: h,
-            margin_x: m(w as f32 * 0.067),
-            margin_y: m(w as f32 * 0.05),
-            reach: m(w as f32 * 0.07),
+            margin_x: m(one as f32 * 0.067),
+            margin_y: m(one as f32 * 0.05),
+            reach: m(one as f32 * 0.07),
             painter: Painter::Lama,
         }
     }
@@ -87,10 +92,19 @@ impl Clock {
     }
 }
 
+/// A Mac reads its own wallpapers, which are often HEIC, with its own means.
+#[cfg(target_os = "macos")]
+use crate::photo::read;
+
+#[cfg(not(target_os = "macos"))]
+fn read(photo: &Path) -> Result<image::RgbImage> {
+    Ok(image::open(photo)?.to_rgb8())
+}
+
 pub fn build(photo: &Path, o: BuildOptions, debug: Option<&Path>) -> Result<Scene> {
     let started = Instant::now();
     let mut t = Clock(started);
-    let im = image::open(photo).with_context(|| format!("cannot read {}", photo.display()))?.to_rgb8();
+    let im = read(photo).with_context(|| format!("cannot read {}", photo.display()))?;
     let src = Rgb::from_image(&im);
     let (canvas, outside, known) = place(&src, &o);
     t.lap("load photo");
@@ -241,8 +255,11 @@ fn depth(s: &mut Session, device: nn::Device, im: &Rgb, known: [usize; 4]) -> Re
     // latter see too little to judge distances but show thin things such as poles. A processor
     // would need many minutes for them.
     let steps = [(2, 0.55f32, 0.02), (4, 0.3, 0.008)];
+    // The variable is for tests that need a scene quickly and no fine depth.
+    let given = std::env::var("DEPTHPAPER_CLOSE_UPS").ok().and_then(|v| v.parse().ok());
+    let usual = if device == nn::Device::Gpu { 2 } else { 1 };
     let mut inner = whole;
-    for (n, part, sigma) in steps.into_iter().take(if device == nn::Device::Gpu { 2 } else { 1 }) {
+    for (n, part, sigma) in steps.into_iter().take(given.unwrap_or(usual)) {
         inner = closer(s, im, &inner, [ox, oy], n, part, w as f32 * sigma)?;
     }
 
@@ -666,8 +683,11 @@ impl Brush {
             return Ok(vec![]);
         }
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let n = if painter == Painter::Lama { (threads / 8).clamp(1, 3) } else { 1 };
-        let device = nn::Device::Cpu((threads / 4).clamp(2, 8));
+        let copies = if painter == Painter::Lama { (threads / 8).clamp(1, 3) } else { 1 };
+        // A Mac has no threads to spare for: its fast cores do the painting, each with one.
+        #[cfg(target_os = "macos")]
+        let threads = crate::desktop::fast_cores() * 4 / copies;
+        let (n, device) = (copies, nn::Device::Cpu((threads / 4).clamp(2, 8)));
         std::thread::scope(|s| {
             let jobs: Vec<_> = (0..n).map(|_| s.spawn(move || Self::open(painter, device))).collect();
             jobs.into_iter().map(|j| j.join().expect("model loading thread")).collect()

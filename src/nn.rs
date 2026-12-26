@@ -25,16 +25,41 @@ pub fn app_root() -> PathBuf {
 }
 
 pub fn model_path(name: &str) -> PathBuf {
-    app_root().join("models").join(name)
+    models().join(name)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn models() -> PathBuf {
+    app_root().join("models")
+}
+
+#[cfg(target_os = "macos")]
+use crate::place::models;
+
+/// Whether the networks are on this computer. Windows gets them with the program, a Mac
+/// downloads them at the first start; asking for them starts that.
+pub fn ready() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::fetch::ready();
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+/// ONNX Runtime itself.
+fn library() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    return crate::place::runtime().join("libonnxruntime.dylib");
+    #[cfg(not(target_os = "macos"))]
+    app_root().join("runtime").join("onnxruntime.dll")
 }
 
 fn environment() -> Result<&'static Environment> {
     static ENV: OnceLock<std::result::Result<Environment, String>> = OnceLock::new();
     ENV.get_or_init(|| {
-        let rt = app_root().join("runtime");
+        let library = library();
         #[cfg(windows)]
-        preload(&rt.join("DirectML.dll"));
-        ort::init_from(rt.join("onnxruntime.dll"))
+        preload(&library.with_file_name("DirectML.dll"));
+        ort::init_from(library)
             .map_err(|e| e.to_string())?
             .with_name("depthpaper")
             .with_telemetry(false)
@@ -81,6 +106,7 @@ pub fn open(path: &Path, device: Device) -> Result<Session> {
         .with_optimization_level(GraphOptimizationLevel::All)
         .map_err(|x| e(x.to_string()))?;
     match device {
+        #[cfg(windows)]
         Device::Gpu => {
             use ort::ep::directml::{DirectML, PerformancePreference};
             b = b
@@ -92,6 +118,13 @@ pub fn open(path: &Path, device: Device) -> Result<Session> {
                     .with_performance_preference(PerformancePreference::HighPerformance)
                     .build()
                     .error_on_failure()])
+                .map_err(|x| e(x.to_string()))?;
+        }
+        // Core ML cannot run the attention blocks of the depth model; WebGPU can, on top of Metal.
+        #[cfg(target_os = "macos")]
+        Device::Gpu => {
+            b = b
+                .with_execution_providers([ort::ep::WebGPU::default().build().error_on_failure()])
                 .map_err(|x| e(x.to_string()))?;
         }
         Device::Cpu(threads) => {

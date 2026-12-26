@@ -30,12 +30,29 @@ The first idea was to generate many pictures from different points in advance an
 2. The position of the eyes is taken from the whole head, not from the irises. The program learns the shape of the viewer's head from 25 points that facial expression doesn't move (forehead, temples, cheekbones, nose), and where the eyes sit in it. In every picture that shape is laid over the face, and shows where the eyes are. Blinking or glancing aside doesn't move the picture. While the lids are closed, differences up to 2 mm (7 mm in distance) count as errors of measurement.
 3. The distance comes from the size of the rigid part of the face. The iris (11.7 mm on average) is only used to learn the real size of this face once: by itself it is too small and noisy.
 4. Cameras report times in steps of 15.6 ms although they take pictures evenly. A straight line through the last 60 of them recovers the true times (`Clock`).
-5. A Kalman filter estimates position and speed and predicts the point for the moment the frame is shown. The picture follows it like on a spring without oscillation: its speed never changes with a jerk. The spring is soft (1 Hz) while the head is still and stiffer (4 Hz) in motion. Below 30 mm/s the head counts as still. The values were found with `depthpaper-engine tune` from three recordings of live movement (`DEPTHPAPER_TRACE=file.csv` together with `--seconds`).
-6. The usual position of the head becomes the centre. From there the photo looks like the original.
+5. The camera sees the direction of the head very exactly, its distance only roughly: the size of the face also changes when the head turns. Position is direction times distance, so the distance is smoothed strongly (1 Hz) before it is used (`Centre` in `app.rs`). The view itself counts the head as always equally far away; otherwise the picture would stretch and shrink all the time.
+6. A Kalman filter estimates position, speed and acceleration and predicts the point for the moment the frame is shown (`Head`). The picture follows it like on a spring without oscillation: its speed never changes with a jerk. The spring is soft (1 Hz) while the head is still and stiffer (3.5 Hz) in motion, with no step in between: a threshold makes the picture wait and then rush after the head. The values were found on recordings of live movement (`DEPTHPAPER_TRACE=file.csv` together with `--seconds`, then `depthpaper-engine tune`). When the face is lost, the picture holds for 3 s and then glides back.
+7. The usual position of the head becomes the centre. From there the photo is seen straight on.
 
 **3. Drawing** (`render.rs`, `shader.wgsl`)
 
-The screen counts as a window: a ray goes from the eye through every pixel, and the shader finds where it meets the relief. If the ray went behind something, the back layer is used. No frames are drawn while the head is still. `docs/demo/demo.js` is the same shader in WebGL 2, for the website.
+The screen counts as a window: a ray goes from the eye through every pixel, and the shader finds where it meets the relief. If the ray went behind something, the back layer is used. No frames are drawn while the head is still.
+
+The scene stands in one of two places (`Look` in `render.rs`):
+
+| | Following the head (`Look::window`) | Following the mouse (`Look::relief`) |
+|---|---|---|
+| Place of the scene | behind the screen: from 3 to 15 cm | on the screen: from 3 cm in front of it to 9 cm behind it |
+| When the point of view moves to the left | on the screen the farthest things go to the left by 20 % of that distance, the nearest by 5 % | the picture stays in its place and turns |
+| Size of the photo | the size of the screen; larger when the user chooses a shift above 24 % | the size of the screen |
+
+The user sets both in the settings window: "How far the picture moves" is the 20 %, "Depth" the difference between near and far. The usual values were found by trying, not by calculation. A scene at infinity (100 %) is what a real landscape behind a real window does, but without stereo vision it looks like a flat poster sliding behind the icons.
+
+Both use the same prepared scene. `Look::inside` keeps the eye where the window shows only what the scene contains: with the usual values, on a 60 × 34 cm screen, 12 cm to the side and 9 cm up or down are followed exactly, and the picture stops softly before 20 and 15 cm. While the camera opens, the picture waits; if there is no camera, it changes to the relief within 1.2 s.
+
+Monitors with the same photo can be windows into one scene (`Pane` in `app.rs`): the photo then goes on from one to the next. It is off by default, because it shows only a strip of the photo, larger and softer, and its middle falls on the gap between two monitors. It works only with the camera.
+
+What limits the illusion is the delay: about 90 ms from a movement to its light on the screen, 50 of them in the camera. Steady movements are predicted well, a sudden start cannot be. No linear filter would do much better than this one; a faster camera would help most.
 
 Windows moves programs without an active window to its efficient cores, where a face takes 22 ms instead of 10. So the program asks for the ordinary cores at the start (`economical` in `desktop.rs`), and late camera pictures are skipped.
 
@@ -46,6 +63,8 @@ The window sits between the ordinary wallpaper and the icons. The user's wallpap
 The same happens when nobody can see the desktop (`unseen`): the PC is locked, the screens are off, or another user is at it. Windows reports dark screens (`GUID_SESSION_DISPLAY_STATUS`). The lock is asked for twice a second instead of waiting for a message, because the program may start on a PC that is already locked. Every such change is written to the log.
 
 Every monitor has its own window, thread, GPU device and photo, so monitors with different refresh rates don't wait for each other. The position of the eyes is converted for each monitor by its place in the Windows settings (`Seat` in `app.rs`). When the set of monitors changes, the program starts again.
+
+The program also steps back when others need the computer (`load.rs`). Once a second it asks the system (`meter.rs`) how much of the processor and of the graphics card other programs use. After 5 s at 85 % or more the picture stands still and the camera goes off; after 5 s below 70 % it goes on, gliding from where it stood. Its own work doesn't count, so it doesn't stop itself while preparing a photo, and neither does `dwm.exe`, which puts our picture on the screen. Playing or recording video isn't counted either. The question takes 5 ms.
 
 A desktop with a plain colour stays as it is; the program waits there for a picture.
 
@@ -70,14 +89,17 @@ The Store replaces the package. For that, Windows closes the program with a Rest
 | `settings.json` | `LocalState` of the package | the project folder |
 | Scenes and `run.log` | `LocalCache\cache` of the package | `cache` in the project folder |
 
-`settings.json` may contain:
+The settings window (`options.rs`, opened from the menu of the icon) changes the shift, the depth, `one_scene` and `step_back`. `settings.json` may contain:
 
 - `follow`: `camera` or `mouse`;
 - `camera`: part of the name of the camera, empty = the first real one;
 - `camera_fov`: horizontal field of view of the camera in degrees, 78 by default;
 - `camera_delay`: delay of the camera in seconds, only for cameras that don't report when a picture was taken;
 - `depth`: strength of the relief, 1 by default;
-- `camera_monitor`: the monitor with the camera, 1 = the main one, then from left to right;
+- `shift`: how far the farthest things go along with the head, 0.2 by default, 1 = all the way;
+- `one_scene`: monitors with the same photo show one scene together, `false` by default;
+- `step_back`: pause while other programs keep the PC busy, `true` by default;
+- `camera_monitor`: the monitor with the camera, 1 = the main one, then from left to right; on a Mac also 0 = its own display, the default there;
 - `side_turn`: by how many degrees the monitors at the side are turned towards the viewer, 0 by default.
 
 ## Commands
@@ -93,9 +115,9 @@ The Store replaces the package. For that, Windows closes the program with a Rest
 | `… autostart on` | starts it with Windows; `off` stops that, without a word it tells how it is |
 | `… track` | checks the camera: position of the eyes, noise, frame rate, shift when blinking |
 | `… latency --out file.csv` | the desktop gets brighter and darker and the camera records it: this measures the delay |
-| `… snapshot`, `… bench` | pictures for given positions of the eyes, and the speed of drawing |
+| `… snapshot`, `… bench` | pictures for given positions of the eyes, and the speed of drawing; `--window` as with the camera, otherwise as with the mouse |
 
-For tests: `DEPTHPAPER_NO_GPU=1` prepares photos on the processor, `DEPTHPAPER_CPU_THREADS=8` limits its threads, `DEPTHPAPER_LANGUAGE=ru` or `en` sets the language.
+For tests: `DEPTHPAPER_NO_GPU=1` prepares photos on the processor, `DEPTHPAPER_CPU_THREADS=8` limits its threads, `DEPTHPAPER_CLOSE_UPS=0` (or 1, usually 2) leaves out the fine depth, `DEPTHPAPER_LANGUAGE=ru` or `en` sets the language, `DEPTHPAPER_BUSY=60` makes the pause begin at 60 % load.
 
 ## Measured in December 2026
 
@@ -111,21 +133,22 @@ i9-13900KF, RTX 4090, two 4K monitors at 60 Hz, unless something else is said.
 | Live camera, 1440p, 30 pictures/s | noise 0.15–0.2 mm, distance 0.8–0.9 mm; about 10 ms per picture |
 | From light to the finished position of the eyes | 64 ms (95 % below 65), about 50 of it in the camera |
 | From drawing a frame to light on the screen | 24 ms (seen by the camera) |
-| Head still, from three recordings | steps of the picture up to 0.1 mm |
-| Fast movement up to 37 cm to the side, from three recordings | error 6–14 mm (median), 20–33 mm (95 %) |
-| Unevenness of that movement | 1.0–1.6 mm; the head itself 0.8–1.6 mm |
+| Head still, artificial noise like that of the camera | steps of the picture up to 0.02 mm |
+| Movement up to 37 cm to the side, from three recordings | error 9–15 mm (median), 22–40 mm (95 %) |
+| Unevenness of that movement | 0.8–1.4 mm; the head itself 0.8–1.6 mm |
 | Graphics card, picture moving on two monitors | about 33 % of an RTX 4090 at a reduced 1320 MHz, 1.1 GB of its memory |
 | Blinking, live camera, head almost still | the point between the irises moved by 4.5–6.7 mm, the position from the head by 1.5–2.2 mm |
 | Preparing a 4K photo | about 70 s |
 | Preparing a 1920×1080 photo on 4 cores / 8 threads without a graphics card | 281 s, up to 9 GB of memory |
 
-Not measured: a camera at 60 pictures/s, weak and built-in graphics, laptops, HDR.
+Not measured: a camera at 60 pictures/s, weak and built-in graphics, laptops, HDR, any Mac.
 
 ## Limits
 
 - Both eyes see the same picture, so the depth comes from moving the head. Real stereo needs a special monitor.
 - The effect is made for one viewer: the nearest face is followed.
-- The relief is shallow on purpose. A really infinite depth would shift the background by half a screen, and most of the picture would have to be invented.
+- The picture ends somewhere beyond the frame. Whoever leans far to the side sees it stop, and the last part is painted, not photographed.
+- Leaning towards the screen does not show more, as a real window would: the distance is measured too coarsely for that.
 - Very thin things (wires, antennas) may double at the edge.
 - How a window gets behind the desktop icons isn't documented by Microsoft and changed in Windows 11 24H2. It has to be checked with every new version of Windows.
 
@@ -143,6 +166,12 @@ Not measured: a camera at 60 pictures/s, weak and built-in graphics, laptops, HD
 | Depth Anything 3 Large (not Mono) | CC BY-NC 4.0 | can't be used |
 
 `packaging/collect-licenses.py` writes the licenses of the libraries to `licenses`.
+
+## On a Mac
+
+Preparing a photo, following the eyes and drawing are the same code. `src/mac/` takes the place of the Windows files for the desktop, the camera, the login item and the folders. One program does the work of both Windows programs. How it differs, how the installer and the updates are made, and what a release needs: [packaging/mac/README.md](packaging/mac/README.md).
+
+Changes to `src/app.rs`, `nn.rs` or `scene.rs` can be checked for the Mac on Windows too, without running them: `rustup target add aarch64-apple-darwin`, then `cargo check --target aarch64-apple-darwin --bin depthpaper-engine`.
 
 ## The package for the Microsoft Store
 

@@ -17,7 +17,9 @@ pub const FAILED: i32 = 76;
 pub const CLOSED: i32 = 77;
 
 /// Window class that receives messages from other copies and from the tray.
+#[cfg(windows)]
 pub const TRAY_CLASS: &str = "DepthPaper.tray";
 
 /// Message to that window: exit. WM_APP + 2.
+#[cfg(windows)]
 pub const QUIT: u32 = 0x8002;

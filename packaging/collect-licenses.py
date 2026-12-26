@@ -1,22 +1,27 @@
 """Collects the licences of everything inside the package into licenses/. The results are in git.
 
-  python packaging/collect-licenses.py
+  python packaging/collect-licenses.py       Windows
+  python packaging/collect-licenses.py mac   only the Rust libraries of the Mac app,
+                                             into packaging/mac/licenses/
 
-Needs the crates (cargo fetch) and the files of scripts/fetch-runtime.ps1.
+Needs the crates (cargo fetch) and, for Windows, the files of scripts/fetch-runtime.ps1.
 """
-import json, pathlib, re, shutil, subprocess
+import json, pathlib, re, shutil, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT = ROOT / "licenses"
+MAC = sys.argv[1:] == ["mac"]
+OUT = ROOT / ("packaging/mac/licenses" if MAC else "licenses")
 OUT.mkdir(exist_ok=True)
 
-for f, name in [("microsoft.ml.onnxruntime.directml-LICENSE", "ONNX-Runtime.txt"),
-                ("microsoft.ml.onnxruntime.directml-ThirdPartyNotices.txt", "ONNX-Runtime-third-party.txt"),
-                ("microsoft.ai.directml-LICENSE.txt", "DirectML.txt")]:
-    shutil.copyfile(ROOT / "runtime" / f, OUT / name)
+if not MAC:
+    for f, name in [("microsoft.ml.onnxruntime.directml-LICENSE", "ONNX-Runtime.txt"),
+                    ("microsoft.ml.onnxruntime.directml-ThirdPartyNotices.txt", "ONNX-Runtime-third-party.txt"),
+                    ("microsoft.ai.directml-LICENSE.txt", "DirectML.txt")]:
+        shutil.copyfile(ROOT / "runtime" / f, OUT / name)
 
 meta = json.loads(subprocess.run(
-    ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", "x86_64-pc-windows-msvc"],
+    ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform",
+     "aarch64-apple-darwin" if MAC else "x86_64-pc-windows-msvc"],
     cwd=ROOT, capture_output=True, check=True).stdout)
 packages = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}

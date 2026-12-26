@@ -1,14 +1,15 @@
 <!doctype html>
-<!-- DepthPaper is installed through the Microsoft Store only.
-     STORE: when Microsoft has approved the first version, change data-store="soon" to data-store="live" below. -->
-<html lang="en" data-store="soon">
+<!-- Windows: only through the Microsoft Store. Mac: the package of the newest GitHub release.
+     STORE: when Microsoft has approved the first version, change data-store="soon" to data-store="live" below.
+     MAC: when the first release with DepthPaper-macOS.pkg is out, change data-mac="soon" to data-mac="live". -->
+<html lang="en" data-store="soon" data-mac="soon">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>DepthPaper for Windows</title>
-<meta name="description" content="DepthPaper gives the photo on your Windows desktop real depth. Move your head and look around the trees, houses and people in it. It runs on your PC, works offline and is free.">
+<title>DepthPaper for Windows and Mac</title>
+<meta name="description" content="DepthPaper gives the photo on your desktop real depth. Move your head and look around the trees, houses and people in it. Free for Windows and Mac.">
 <meta property="og:title" content="DepthPaper">
-<meta property="og:description" content="Look into your wallpaper. Move your head, and the photo on your Windows desktop shows what is behind things.">
+<meta property="og:description" content="Look into your wallpaper. Move your head, and the photo on your desktop shows what is behind things.">
 <meta property="og:image" content="https://nauroman.github.io/depthpaper/images/valley.webp">
 <meta property="og:url" content="https://nauroman.github.io/depthpaper/">
 <meta name="twitter:card" content="summary_large_image">
@@ -72,7 +73,8 @@
   .store.wait { background: transparent; color: var(--ink); border: 1px dashed var(--ink-2); }
   .btn { background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); }
   a.store:hover, a.btn:hover { filter: brightness(1.12); transform: translateY(-1px); }
-  :root[data-store="soon"] .live, :root[data-store="live"] .soon { display: none; }
+  :root[data-store="soon"] .win.live, :root[data-store="live"] .win.soon,
+  :root[data-mac="soon"] .mac.live, :root[data-mac="live"] .mac.soon { display: none; }
 
   .facts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); font-size: 15px; color: var(--ink-2); }
   .facts li { display: inline-flex; align-items: center; gap: var(--s2); }
@@ -186,10 +188,12 @@
     <div class="wrap">
       <div class="hero-text">
         <h1 id="hero-title">Look into your wallpaper.</h1>
-        <p class="lead">DepthPaper gives the photo on your Windows desktop real depth. Move your head, and you look around the trees, houses and people in it, as if the screen were a window.</p>
+        <p class="lead">DepthPaper gives the photo on your desktop real depth. Move your head, and you look around the trees, houses and people in it, as if the screen were a window.</p>
         <div class="btns">
-          <a class="store live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
-          <span class="store wait soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+          <a class="store win live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
+          <span class="store wait win soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+          <a class="store mac live" href="https://github.com/nauroman/depthpaper/releases/latest/download/DepthPaper-macOS.pkg"><small>Free download</small><b>DepthPaper for Mac</b></a>
+          <span class="store wait mac soon"><small>Free for Apple silicon</small><b>Soon for Mac</b></span>
         </div>
         <ul class="facts" aria-label="Facts">
           <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Free</li>
@@ -234,7 +238,7 @@
   <section id="how" class="sec band" aria-labelledby="how-title">
     <div class="wrap">
       <h2 id="how-title">From a flat photo to a view</h2>
-      <p class="intro">DepthPaper takes the wallpaper you already have. It prepares each picture once, on your PC. These are the real steps for the valley above.</p>
+      <p class="intro">DepthPaper takes the wallpaper you already have. It prepares each picture once, on your computer. These are the real steps for the valley above.</p>
       <ol class="steps">
         <li><img src="images/step-photo.webp" width="960" height="540" loading="lazy" alt="The valley as an ordinary flat picture">
           <h3>It starts with your photo</h3><p>Any picture works. Something close to you with something far behind it works best.</p></li>
@@ -254,9 +258,9 @@
         <div><dt>Your head moves the picture</dt><dd>The webcam shows DepthPaper where your eyes are. It follows the whole head, so blinking or glancing aside doesn’t move the picture.</dd></div>
         <div><dt>Or the mouse does</dt><dd>No webcam, or you would rather not use it? The picture follows the pointer instead. You choose at the first start and can change it at any time.</dd></div>
         <div><dt>Every monitor</dt><dd>Each screen has its own photo and is drawn for its own place on your desk.</dd></div>
-        <div><dt>Quiet when you work</dt><dd>When windows cover the desktop, the PC is locked or the screens are off, DepthPaper stops drawing and turns the camera off.</dd></div>
-        <div><dt>New wallpaper, new depth</dt><dd>Change the wallpaper in Windows as usual, or let a slideshow do it. DepthPaper notices and prepares the new picture.</dd></div>
-        <div><dt>As deep as you like</dt><dd>Click the keycap near the clock for more or less depth, the camera, and opening at sign-in. The menu speaks English and Russian.</dd></div>
+        <div><dt>Quiet when you work</dt><dd>When windows cover the desktop, the computer is locked or the screens are off, DepthPaper stops drawing and turns the camera off. It also pauses while other programs keep the computer busy.</dd></div>
+        <div><dt>New wallpaper, new depth</dt><dd>Change the wallpaper as usual, or let a slideshow do it. DepthPaper notices and prepares the new picture.</dd></div>
+        <div><dt>As deep as you like</dt><dd>Click the keycap near the clock, or in the Mac’s menu bar, and choose <b>Settings…</b>: how far the picture moves, how deep it is, and whether all monitors share one photo. In English and Russian.</dd></div>
       </dl>
     </div>
   </section>
@@ -265,18 +269,21 @@
     <div class="wrap get">
       <div>
         <h2 id="get-title">Install it</h2>
-        <p class="intro">Get it from the Microsoft Store and open it. It asks one question, camera or mouse, and starts on your wallpaper. The Store keeps it up to date, and it opens again by itself after an update.</p>
+        <p class="intro">Get it from the Microsoft Store, or download the package for your Mac, and open it. It asks one question, camera or mouse, and starts on your wallpaper. New versions install themselves, and DepthPaper opens again after an update.</p>
         <div class="btns">
-          <a class="store live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
-          <span class="store wait soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+          <a class="store win live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
+          <span class="store wait win soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+          <a class="store mac live" href="https://github.com/nauroman/depthpaper/releases/latest/download/DepthPaper-macOS.pkg"><small>Free download</small><b>DepthPaper for Mac</b></a>
+          <span class="store wait mac soon"><small>Free for Apple silicon</small><b>Soon for Mac</b></span>
         </div>
       </div>
       <table>
         <tr><th scope="row">Windows</th><td>Windows 11, or Windows 10 version 2004 and later, 64-bit (x64)</td></tr>
-        <tr><th scope="row">Graphics</th><td>A graphics card with DirectX 12 is recommended. Without one the processor prepares the pictures, more slowly.</td></tr>
+        <tr><th scope="row">Mac</th><td>Apple silicon (M1 or later) with macOS 14 or later</td></tr>
+        <tr><th scope="row">Graphics</th><td>On Windows a graphics card with DirectX 12 is recommended. Without one the processor prepares the pictures, more slowly.</td></tr>
         <tr><th scope="row">Memory</th><td>16 GB recommended</td></tr>
-        <tr><th scope="row">Disk</th><td>About 1 GB, because the neural networks come with the app, and up to 130 MB for each prepared picture. It keeps the last 12.</td></tr>
-        <tr><th scope="row">Camera</th><td>Any webcam, optional</td></tr>
+        <tr><th scope="row">Disk</th><td>About 1 GB, for the app with its neural networks, and up to 130 MB for each prepared picture. It keeps the last 12.</td></tr>
+        <tr><th scope="row">Camera</th><td>Any webcam or the Mac’s own camera, optional</td></tr>
         <tr><th scope="row">New picture</th><td>About a minute on a fast PC. In our test with four processor cores and no graphics card, about five minutes.</td></tr>
       </table>
     </div>
@@ -285,7 +292,7 @@
   <section id="privacy" class="sec" aria-labelledby="privacy-title">
     <div class="wrap">
       <h2 id="privacy-title">What the camera sees stays with you</h2>
-      <p class="intro">DepthPaper looks at each camera picture for a moment, notes where your eyes are, and forgets the picture. It saves no pictures and sends nothing: the app never connects to the internet. There is no account, no analytics and no advertising. The <a href="privacy.html">privacy policy</a> says the same in full, and you can check it in the <a href="https://github.com/nauroman/depthpaper">source code</a>.</p>
+      <p class="intro">DepthPaper looks at each camera picture for a moment, notes where your eyes are, and forgets the picture. It saves no pictures and sends none. The Windows app never connects to the internet; the Mac app does so only to download its neural networks once and to look for new versions. There is no account, no analytics and no advertising. The <a href="privacy.html">privacy policy</a> says the same in full, and you can check it in the <a href="https://github.com/nauroman/depthpaper">source code</a>.</p>
     </div>
   </section>
 
@@ -294,14 +301,15 @@
       <h2 id="help-title">Questions</h2>
       <p class="intro">Something else? <a href="https://github.com/nauroman/depthpaper/issues">See open questions</a> or <a href="https://github.com/nauroman/depthpaper/issues/new">ask a new one on GitHub</a>.</p>
       <dl class="pairs">
-        <div><dt>Where is DepthPaper after I open it?</dt><dd>It has no window. Look for the teal keycap near the clock; it may be under the <b>^</b> arrow. Click it for the menu.</dd></div>
-        <div><dt>I opened it, and the wallpaper is still flat</dt><dd>The first line of the menu says what it is doing. A new picture takes about a minute, longer on a slower PC. If your desktop is a plain colour, choose <b>Change Wallpaper…</b> and pick a photo.</dd></div>
-        <div><dt>It follows the mouse, although I chose the camera</dt><dd>Windows may not let it use the camera. Choose <b>Allow the Camera…</b> in the menu and turn DepthPaper on in the Windows settings. Another app that is using the camera can also be the reason.</dd></div>
+        <div><dt>Where is DepthPaper after I open it?</dt><dd>It has no window. On Windows, look for the teal keycap near the clock; it may be under the <b>^</b> arrow. On a Mac it is in the menu bar. Click it for the menu.</dd></div>
+        <div><dt>I opened it, and the wallpaper is still flat</dt><dd>The first line of the menu says what it is doing. A new picture takes about a minute, longer on a slower PC and some minutes on a Mac. If your desktop is a plain colour, choose <b>Change Wallpaper…</b>, on a Mac <b>Choose a Picture…</b>, and pick a photo.</dd></div>
+        <div><dt>It follows the mouse, although I chose the camera</dt><dd>Your system may not let it use the camera. Choose <b>Allow the Camera…</b> in the menu and turn DepthPaper on in the settings that open. Another app that is using the camera can also be the reason.</dd></div>
         <div><dt>The picture is off to one side</dt><dd>Sit as you usually do and choose <b>I’m Sitting in the Centre Now</b> in the menu.</dd></div>
         <div><dt>Do I need 3D glasses?</dt><dd>No. The depth comes from movement: near things shift more than far ones, as they do through a real window. Both eyes see the same picture.</dd></div>
         <div><dt>Two people look at the screen</dt><dd>DepthPaper follows the nearest face. Everyone else sees the picture move.</dd></div>
+        <div><dt>The picture has stopped moving</dt><dd>Other programs keep the computer busy, so DepthPaper has paused; its menu says so. It goes on by itself. To switch this off, untick it in <b>Settings…</b>.</dd></div>
         <div><dt>Some edges look odd</dt><dd>What was hidden in the photo is invented, and thin things such as wires and antennas are hard to cut out. <b>Less Depth</b> in the menu makes it less visible.</dd></div>
-        <div><dt>How do I remove it?</dt><dd>Uninstall it like any other app. Windows deletes its settings and prepared pictures with it; your wallpaper stays.</dd></div>
+        <div><dt>How do I remove it?</dt><dd>On Windows, uninstall it like any other app; its settings and prepared pictures go with it. On a Mac, quit it and move it to the Trash; the <a href="privacy.html">privacy policy</a> names the two folders that stay. Your wallpaper stays as it is.</dd></div>
       </dl>
     </div>
   </section>
@@ -310,11 +318,13 @@
     <div class="wrap">
       <div>
         <h2 id="closing-title">See what is behind the trees.</h2>
-        <p class="intro">Free for Windows 10 and 11.</p>
+        <p class="intro">Free for Windows and Mac.</p>
       </div>
       <div class="btns">
-        <a class="store live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
-        <span class="store wait soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+        <a class="store win live" href="https://apps.microsoft.com/detail/9PCT0KV8XMG7"><small>Free in the Microsoft Store</small><b>DepthPaper for Windows</b></a>
+        <span class="store wait win soon"><small>Free for Windows 10 and 11</small><b>Soon in the Microsoft Store</b></span>
+        <a class="store mac live" href="https://github.com/nauroman/depthpaper/releases/latest/download/DepthPaper-macOS.pkg"><small>Free download</small><b>DepthPaper for Mac</b></a>
+        <span class="store wait mac soon"><small>Free for Apple silicon</small><b>Soon for Mac</b></span>
       </div>
     </div>
   </section>

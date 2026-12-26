@@ -12,10 +12,10 @@
 <main>
 <header>
   <img src="icon.svg" alt="">
-  <div><h1>Privacy Policy</h1><p class="lead">DepthPaper for Windows · Last updated December 24, 2026</p></div>
+  <div><h1>Privacy Policy</h1><p class="lead">DepthPaper for Windows and Mac · Last updated December 24, 2026</p></div>
 </header>
 
-<p><strong>DepthPaper does not collect or share any personal data.</strong> Everything happens on your PC. The app never connects to the internet, and the developer runs no servers and receives nothing from it: no account, no analytics, no tracking, no advertising.</p>
+<p><strong>DepthPaper does not collect or share any personal data.</strong> Everything happens on your computer. The Windows app never connects to the internet; the Mac app does so only to download its neural networks and new versions (see <a href="#mac">On a Mac</a>). The developer runs no servers and receives nothing from it: no account, no analytics, no tracking, no advertising.</p>
 
 <h2>The camera</h2>
 <p>If you choose the camera, DepthPaper uses it to find out where your eyes are in front of the screen, so that the picture can be drawn for that point of view.</p>
@@ -43,6 +43,14 @@
 <h2>Updates</h2>
 <p>The Microsoft Store installs and updates DepthPaper. What the Store itself collects is described in <a href="https://privacy.microsoft.com/privacystatement">Microsoft's privacy statement</a>.</p>
 
+<h2 id="mac">On a Mac</h2>
+<p>Everything above applies to DepthPaper for Mac too, with these differences:</p>
+<ul>
+  <li>At its first start it downloads its neural networks from <a href="https://huggingface.co/privacy">Hugging Face</a>. Once a day it asks <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> whether there is a new version, and downloads it. As with every download, these services see your IP address and the name and version of the program. Nothing about you, your camera or your wallpaper is sent, and the developer does not learn who downloads.</li>
+  <li>macOS asks for your permission to use the camera. You can take it back in System Settings → Privacy &amp; Security → Camera.</li>
+  <li>Settings and neural networks are stored in <code>~/Library/Application Support/DepthPaper</code>, prepared scenes and the log in <code>~/Library/Caches/DepthPaper</code>. macOS leaves them there when you move the app to the Trash; you can delete both folders.</li>
+</ul>
+
 <h2>Children</h2>
 <p>DepthPaper is not directed at children and collects no data from anyone.</p>
 
@@ -52,7 +60,7 @@
 <hr>
 
 <h2 lang="ru">Политика конфиденциальности (кратко)</h2>
-<p lang="ru">DepthPaper не собирает и никому не передаёт ваши персональные данные. Всё происходит на вашем компьютере: приложение не подключается к интернету, у разработчика нет серверов, аналитики и рекламы. Снимки с камеры обрабатываются в памяти и сразу удаляются, видео не сохраняется, звук не записывается. Положение головы и пропорции лица нужны только для расчёта картинки, хранятся в памяти до закрытия программы и не используются, чтобы узнать, кто вы. Камера необязательна и включена, только пока видны 3D-обои; разрешение можно отозвать в параметрах Windows. На компьютере хранятся настройки, подготовленные сцены последних 12 обоев и технический журнал; при удалении приложения Windows удаляет и их.</p>
+<p lang="ru">DepthPaper не собирает и никому не передаёт ваши персональные данные. Всё происходит на вашем компьютере: приложение для Windows не подключается к интернету, а версия для Mac только загружает нейросети с Hugging Face и новые версии с GitHub (эти сервисы видят IP-адрес, как при любой загрузке). У разработчика нет серверов, аналитики и рекламы. Снимки с камеры обрабатываются в памяти и сразу удаляются, видео не сохраняется, звук не записывается. Положение головы и пропорции лица нужны только для расчёта картинки, хранятся в памяти до закрытия программы и не используются, чтобы узнать, кто вы. Камера необязательна и включена, только пока видны 3D-обои; разрешение можно отозвать в параметрах Windows или в системных настройках Mac. На компьютере хранятся настройки, подготовленные сцены последних 12 обоев и технический журнал; при удалении приложения Windows удаляет и их, а на Mac они остаются в папках DepthPaper внутри ~/Library/Application Support и ~/Library/Caches.</p>
 
 <nav><a href="index.html">DepthPaper</a> · <a href="https://github.com/nauroman/depthpaper">Source code</a> · <a class="wiserelay-credit" href="https://wiserelay.ca/" target="_blank" rel="noopener noreferrer" aria-label="Build by wiserelay.ca (opens in a new tab)">Build by <span class="wiserelay-credit-name">wiserelay.</span><span class="wiserelay-credit-tld">ca</span></a></nav>
 </main>

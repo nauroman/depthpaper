@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 
 use anyhow::{Context, Result, bail};
+pub use windows::Win32::Foundation::RECT;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -26,9 +27,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, PWSTR, w};
 
 use crate::again;
+use crate::options;
 use crate::words::say;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Monitor {
     pub rect: RECT,
     pub work: RECT,
@@ -43,6 +45,9 @@ impl Monitor {
     }
     pub fn h(&self) -> i32 {
         self.rect.bottom - self.rect.top
+    }
+    pub fn pixels(&self) -> (usize, usize) {
+        (self.w() as usize, self.h() as usize)
     }
 }
 
@@ -181,6 +186,8 @@ pub enum Command {
     Recenter,
     Deeper,
     Flatter,
+    /// Chosen in the settings window.
+    Taste(options::Taste),
     /// Follow the head with the camera, or the mouse.
     UseCamera(bool),
     /// Explorer restarted and our window was destroyed with it.
@@ -230,10 +237,12 @@ pub enum State {
     Resting,
     /// The desktop shows a plain colour.
     NoPicture,
+    /// Other programs need the computer.
+    SteppedBack,
 }
 
 impl State {
-    const ALL: [State; 7] = [
+    const ALL: [State; 8] = [
         State::Preparing,
         State::Camera,
         State::Mouse,
@@ -241,6 +250,7 @@ impl State {
         State::CameraBlocked,
         State::Resting,
         State::NoPicture,
+        State::SteppedBack,
     ];
 
     fn now() -> Self {
@@ -255,6 +265,7 @@ impl State {
             State::NoCamera => say("no camera, following the mouse", "нет камеры, следую за мышью"),
             State::CameraBlocked => say("camera not allowed, following the mouse", "камера запрещена, следую за мышью"),
             State::Resting => say("resting, the desktop is covered", "отдыхаю, рабочий стол закрыт"),
+            State::SteppedBack => say("paused, the PC is busy", "пауза, компьютер занят"),
             State::NoPicture => say("choose a photo as wallpaper", "выберите фотографию для обоев"),
         }
     }
@@ -281,7 +292,7 @@ fn tray_class() -> HSTRING {
     HSTRING::from(again::TRAY_CLASS)
 }
 
-fn send(c: Command) {
+pub fn send(c: Command) {
     if let Some(tx) = COMMANDS.get() {
         let _ = tx.lock().unwrap().send(c);
     }
@@ -405,6 +416,7 @@ unsafe fn menu(h: HWND) {
         line();
         add(5, say("More Depth", "Глубже"), MENU_ITEM_FLAGS(0));
         add(6, say("Less Depth", "Площе"), MENU_ITEM_FLAGS(0));
+        add(12, say("Settings\u{2026}", "Настройки\u{2026}"), MENU_ITEM_FLAGS(0));
         add(7, say("Change Wallpaper\u{2026}", "Сменить обои\u{2026}"), MENU_ITEM_FLAGS(0));
         line();
         add(8, say("Open at Sign-in", "Открывать при входе в Windows"), ticked(with_windows));
@@ -430,6 +442,7 @@ unsafe fn menu(h: HWND) {
             9 => open_page(PRIVACY),
             10 => open_page(WEBSITE),
             11 => send(Command::Quit),
+            12 => options::open(),
             _ => {}
         }
     }
@@ -452,7 +465,7 @@ pub fn start_with_windows(on: bool) {
 }
 
 /// The keycap from the program file, resource 1, in the size of the notification area.
-fn icon() -> HICON {
+pub fn icon() -> HICON {
     unsafe {
         let program: Option<HINSTANCE> = GetModuleHandleW(None).ok().map(Into::into);
         let (w, h) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
@@ -493,6 +506,19 @@ impl View {
     }
     pub fn alive(self) -> bool {
         unsafe { IsWindow(Some(self.hwnd())).as_bool() }
+    }
+    /// Size of the drawing area.
+    pub fn pixels(self) -> Result<(u32, u32)> {
+        let mut r = RECT::default();
+        unsafe { GetClientRect(self.hwnd(), &mut r)? };
+        Ok((r.right as u32, r.bottom as u32))
+    }
+    pub fn target(self) -> Result<wgpu::SurfaceTargetUnsafe> {
+        let id = std::num::NonZeroIsize::new(self.0).context("no window")?;
+        Ok(wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(raw_window_handle::WindowsDisplayHandle::new().into()),
+            raw_window_handle: raw_window_handle::Win32WindowHandle::new(id).into(),
+        })
     }
 }
 
@@ -713,6 +739,9 @@ pub fn start(monitors: Vec<Monitor>, wallpaper: bool) -> Result<Host> {
         let _ = ready.send(monitors.iter().map(|m| create_view(m, wallpaper)).collect::<Result<Vec<_>>>());
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if options::takes(&msg) {
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -832,7 +861,7 @@ pub fn covered(m: &Monitor) -> bool {
     s.found
 }
 
-fn large_icon() -> HICON {
+pub fn large_icon() -> HICON {
     unsafe {
         let program: Option<HINSTANCE> = GetModuleHandleW(None).ok().map(Into::into);
         let (w, h) = (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));

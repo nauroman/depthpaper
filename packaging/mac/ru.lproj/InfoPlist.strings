@@ -1,0 +1,6 @@
+NSCameraUsageDescription = "DepthPaper определяет по картинке с камеры, где находится ваша голова, чтобы вы могли заглянуть за предметы на обоях. Картинка остаётся на этом Mac, не сохраняется и никуда не отправляется.";
+NSDesktopFolderUsageDescription = "В этой папке лежит фотография с вашего рабочего стола. DepthPaper читает её, чтобы придать ей глубину.";
+NSDocumentsFolderUsageDescription = "В этой папке лежит фотография с вашего рабочего стола. DepthPaper читает её, чтобы придать ей глубину.";
+NSDownloadsFolderUsageDescription = "В этой папке лежит фотография с вашего рабочего стола. DepthPaper читает её, чтобы придать ей глубину.";
+NSNetworkVolumesUsageDescription = "На этом диске лежит фотография с вашего рабочего стола. DepthPaper читает её, чтобы придать ей глубину.";
+NSRemovableVolumesUsageDescription = "На этом диске лежит фотография с вашего рабочего стола. DepthPaper читает её, чтобы придать ей глубину.";
