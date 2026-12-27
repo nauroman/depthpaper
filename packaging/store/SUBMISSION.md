@@ -1,9 +1,9 @@
 # Microsoft Store submission: DepthPaper
 
 Everything to paste into Partner Center. `check-listing.py` checks the lengths of the fields,
-`make-pictures.py` draws the pictures. This file describes 1.1.2,
-the first update. The first public version is 1.1.1 (submitted 2026-12-26); 1.0.0 and 1.1.0 were
-withdrawn before they became public.
+`make-pictures.py` draws the pictures. This file describes 1.1.4,
+the second update. Public before it: 1.1.1 and 1.1.2 (both 2026-12-26). 1.0.0 and 1.1.0 were
+withdrawn before they became public, 1.1.3 was never submitted.
 
 ## 1. Product (reserved 2026-12-24)
 
@@ -69,7 +69,7 @@ FOLLOWS YOUR HEAD, OR THE MOUSE
 STAYS OUT OF THE WAY
 • Your icons, taskbar and windows stay as they are.
 • When windows cover the desktop, the PC is locked or the screens are off, DepthPaper stops drawing and turns the camera off.
-• It pauses while other programs keep the PC busy, and goes on by itself. You can switch this off.
+• It pauses while other programs keep the PC busy, and goes on by itself. A card on the desktop says so, and you can switch this off.
 • A small icon near the clock has everything: the settings, the camera, opening when you sign in.
 • In the settings you choose how far the picture moves with your head, how softly it moves and how deep it is.
 • Your own wallpaper is never changed. Quit DepthPaper and it is there again.
@@ -88,9 +88,9 @@ GOOD TO KNOW
 DepthPaper is free and open source: github.com/nauroman/depthpaper
 
 **What's new in this version** (≤ 1500)
-• While DepthPaper prepares a photo, a small card on the desktop shows how far it is and how long it still takes.
-• A message tells you when your first picture is ready.
-• After preparing a photo, DepthPaper gives the memory it needed back to your PC.
+• When the picture pauses because other programs keep the PC busy, a small card on the desktop now says so.
+• You can switch this pause off in the menu of the icon near the clock, not only in the settings.
+• The menu and the settings window show which version you have.
 
 **Product features** (≤ 20, each ≤ 200)
 - Gives the wallpaper you already have real depth
@@ -149,7 +149,7 @@ DepthPaper превращает обои в окно. Сдвиньте голо�
 НЕ МЕШАЕТ
 • Значки, панель задач и окна остаются на своих местах.
 • Когда окна закрывают рабочий стол, компьютер заблокирован или экраны погасли, DepthPaper перестаёт рисовать и выключает камеру.
-• Когда другие программы сильно загружают компьютер, картинка замирает, а потом сама продолжает. Это можно отключить.
+• Когда другие программы сильно загружают компьютер, картинка замирает, а потом сама продолжает. Об этом говорит карточка на рабочем столе, а паузу можно отключить.
 • Всё управление в маленьком значке возле часов: настройки, камера, запуск при входе в Windows.
 • В настройках вы выбираете, насколько далеко и насколько плавно картинка сдвигается вслед за головой и насколько она глубокая.
 • Ваши обои не меняются. Закройте DepthPaper, и они снова на месте.
@@ -168,9 +168,9 @@ DepthPaper превращает обои в окно. Сдвиньте голо�
 DepthPaper бесплатен, исходный код открыт: github.com/nauroman/depthpaper
 
 **Что нового в этой версии** (≤ 1500)
-• Пока DepthPaper готовит фотографию, небольшая карточка на рабочем столе показывает, сколько уже сделано и сколько осталось ждать.
-• Когда первая картинка готова, приходит сообщение.
-• Подготовив фотографию, DepthPaper возвращает компьютеру занятую для этого память.
+• Когда картинка замирает, потому что другие программы загрузили компьютер, об этом говорит небольшая карточка на рабочем столе.
+• Эту паузу теперь можно отключить и в меню значка возле часов, а не только в настройках.
+• В меню и в окне настроек видно, какая у вас версия.
 
 **Функции продукта** (≤ 20, каждая ≤ 200)
 - Придаёт глубину обоям, которые у вас уже есть
@@ -204,7 +204,7 @@ How to test (no webcam, account or internet connection is needed):
 2. Launch DepthPaper from Start. It asks one question: choose "Follow the mouse pointer".
 3. Wait while it prepares the wallpaper. A card at the bottom of the desktop (Win+D) shows the percentage and the time left, and so does the first line of the menu: "preparing your picture, 40 %". This runs neural networks on the PC and is done once per picture: about a minute with a graphics card, about 5 minutes on 4 processor cores without one, longer on a slow virtual machine. The app is not frozen during this time; the ordinary wallpaper stays visible.
 4. The menu then says "following the mouse". Show the desktop (Win+D) and move the mouse slowly from side to side: near things in the picture move more than far ones. "Settings..." opens a window with sliders for how deep the picture is and how softly it moves.
-   If the menu says "paused, the PC is busy", other programs have used 85 % or more of the processor or the graphics card for 5 seconds: the picture goes on when they are done. "Settings..." has a box to switch this off.
+   If the menu says "paused, the PC is busy" and a card on the desktop says "DepthPaper is paused: the processor is busy", other programs have used 85 % or more of the processor or the graphics card for 5 seconds: the picture goes on when they are done. "Pause While the PC Is Busy" in the menu switches this off.
 5. With a webcam: choose "Follow My Head (Camera)" in the menu and allow the camera when Windows asks. Sit in front of it, show the desktop and move your head to the side. If the camera is not allowed or missing, the menu says so and the picture follows the mouse.
 6. "Quit DepthPaper" in the menu ends it. The ordinary wallpaper, which DepthPaper never changes, is visible again.
 
