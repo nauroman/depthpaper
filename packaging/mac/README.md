@@ -54,6 +54,12 @@ The update for installed copies, `DepthPaper-macOS-update.zip` and `appcast.xml`
 NOTARY_PROFILE=<profile> SPARKLE_ACCOUNT=depthpaper bash packaging/mac/update.sh .build/app/DepthPaper.app dist
 ```
 
+To see a whole update without publishing anything: `tests/mac-update.sh` puts an older copy in place of the installed app and waits until that has found, checked and installed the newer one by itself and opened it. It takes up to ten minutes, in which nobody may use the Mac. GitHub's Mac does the same with every change.
+
+```bash
+MAC_APP_IDENTITY="Developer ID Application: …" SPARKLE_ACCOUNT=depthpaper DEPTHPAPER_UPDATE_TEST=1 bash tests/mac-update.sh dist/checks
+```
+
 ## A release
 
 Raise `version` in `Cargo.toml`, commit, and push the tag `v` + version. The workflow builds, signs, installs the package on a clean Mac, draws a wallpaper there, scans the files and publishes the release. Installed copies find it within a day and install it when nobody has touched the Mac for five minutes.
