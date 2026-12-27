@@ -492,11 +492,11 @@ fn track(s: Arc<Shared>, set: Settings) -> Result<()> {
     Ok(())
 }
 
-/// Watches how busy other programs keep the computer. Has its own thread, because the first
-/// question to Windows takes a second.
 /// A pause as short as this is not worth a card on the desktop, in seconds.
 const UNTOLD: f64 = 5.0;
 
+/// Watches how busy other programs keep the computer. Has its own thread, because the first
+/// question to Windows takes a second.
 fn watch_load(s: Arc<Shared>) {
     let mut meter = Meter::new();
     let mut strain = Strain::default();
