@@ -308,7 +308,8 @@ impl Delegate {
             add(10, say("Check for Updates\u{2026}", "Проверить обновления\u{2026}"), true, false);
         }
         add(11, say("Privacy Policy\u{2026}", "Конфиденциальность\u{2026}"), true, false);
-        add(12, say("About DepthPaper\u{2026}", "О программе DepthPaper\u{2026}"), true, false);
+        let about = say("About DepthPaper", "О программе DepthPaper");
+        add(12, &format!("{about} {}\u{2026}", env!("CARGO_PKG_VERSION")), true, false);
         line();
         add(13, say("Quit DepthPaper", "Выйти из DepthPaper"), true, false);
     }

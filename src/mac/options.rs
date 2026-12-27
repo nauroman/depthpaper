@@ -10,8 +10,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSButton, NSControlStateValueOff, NSControlStateValueOn, NSLayoutAttribute,
-    NSScreen, NSSlider, NSStackView, NSStackViewGravity, NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
+    NSAccessibility, NSApplication, NSBackingStoreType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
+    NSLayoutAttribute, NSScreen, NSSlider, NSStackView, NSStackViewGravity, NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
     NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -189,7 +189,13 @@ impl Panel {
         // Esc.
         close.setKeyEquivalent(ns_string!("\u{1b}"));
 
+        let version = format!("{} {}", say("Version", "Версия"), env!("CARGO_PKG_VERSION"));
+        let version = NSTextField::labelWithString(&NSString::from_str(&version), mtm);
+        version.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
+        version.setTextColor(Some(&NSColor::secondaryLabelColor()));
+
         let buttons = NSStackView::new(mtm);
+        buttons.addView_inGravity(&version, NSStackViewGravity::Leading);
         for b in [&defaults, &close] {
             buttons.addView_inGravity(b, NSStackViewGravity::Trailing);
         }

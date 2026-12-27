@@ -95,9 +95,10 @@ tell application "System Events" to tell process "DepthPaper"
   set icon to menu bar item 1 of last menu bar
   click icon
   delay 1
+  set aboutItem to name of (first menu item of menu 1 of icon whose name starts with "About")
   click (first menu item of menu 1 of icon whose name starts with "Settings")
   delay 2
-  set report to "window: " & name of window 1 & linefeed & "sliders: " & (value of sliders of window 1 as string)
+  set report to "menu: " & aboutItem & linefeed & "window: " & name of window 1 & linefeed & "sliders: " & (value of sliders of window 1 as string)
   -- What an arrow key does.
   perform action "AXIncrement" of slider 2 of window 1
   delay 1
