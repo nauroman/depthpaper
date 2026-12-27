@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemServices::SS_CENTERIMAGE;
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::*;
@@ -80,6 +81,7 @@ const NOTE: i32 = 16;
 const DEFAULTS: i32 = 17;
 const SMOOTH_TEXT: i32 = 18;
 const SMOOTH: i32 = 19;
+const VERSION: i32 = 20;
 /// Esc sends this number, Enter the other one.
 const CLOSE: i32 = IDCANCEL.0;
 const ENTER: i32 = IDOK.0;
@@ -135,6 +137,7 @@ fn places(monitors: usize) -> (Vec<(i32, [i32; 4])>, i32) {
     y += 32;
     all.push((NOTE, [left, y, wide, 20]));
     y += 32;
+    all.push((VERSION, [left, y, 150, 30]));
     all.push((DEFAULTS, [WIDTH - 18 - 100 - 10 - 124, y, 124, 30]));
     all.push((CLOSE, [WIDTH - 18 - 100, y, 100, 30]));
     (all, y + 30 + 18)
@@ -206,6 +209,7 @@ unsafe fn show() -> windows::core::Result<()> {
         let button = WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP;
         let tick = WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP;
         let plain = WINDOW_STYLE(0);
+        let version = format!("{} {}", say("Version", "Версия"), env!("CARGO_PKG_VERSION"));
         for (id, class, text, style) in [
             (SHIFT_TEXT, w!("STATIC"), "", plain),
             (SHIFT, TRACKBAR_CLASSW, "", slider),
@@ -218,6 +222,8 @@ unsafe fn show() -> windows::core::Result<()> {
             (NOTE, w!("STATIC"), "", plain),
             (DEFAULTS, w!("BUTTON"), say("Defaults", "По умолчанию"), button),
             (CLOSE, w!("BUTTON"), say("Close", "Закрыть"), button),
+            // In the middle of its height, like the text on the buttons beside it.
+            (VERSION, w!("STATIC"), &version, WINDOW_STYLE(SS_CENTERIMAGE.0)),
         ] {
             if id == ONE_SCENE && monitors < 2 {
                 continue;
@@ -395,7 +401,7 @@ fn dark_paper() -> HBRUSH {
 
 /// The colours for a control that Windows is about to paint, and what to paint it on.
 unsafe fn paper(dc: HDC, id: i32) -> HBRUSH {
-    let faint = id == SHIFT_TEXT && NOW.lock().unwrap().mouse;
+    let faint = id == VERSION || id == SHIFT_TEXT && NOW.lock().unwrap().mouse;
     unsafe {
         if DARK.load(Ordering::Relaxed) {
             SetTextColor(dc, if faint { FAINT } else { TEXT });

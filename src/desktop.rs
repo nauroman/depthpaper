@@ -438,7 +438,8 @@ unsafe fn menu(h: HWND) {
         line();
         add(8, say("Open at Sign-in", "Открывать при входе в Windows"), ticked(with_windows));
         add(9, say("Privacy Policy\u{2026}", "Конфиденциальность\u{2026}"), MENU_ITEM_FLAGS(0));
-        add(10, say("About DepthPaper\u{2026}", "О программе DepthPaper\u{2026}"), MENU_ITEM_FLAGS(0));
+        let about = say("About DepthPaper", "О программе DepthPaper");
+        add(10, &format!("{about} {}\u{2026}", env!("CARGO_PKG_VERSION")), MENU_ITEM_FLAGS(0));
         line();
         add(11, say("Quit DepthPaper", "Выйти из DepthPaper"), MENU_ITEM_FLAGS(0));
 
