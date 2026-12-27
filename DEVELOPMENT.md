@@ -54,7 +54,7 @@ Monitors with the same photo can be windows into one scene (`Pane` in `app.rs`):
 
 What limits the illusion is the delay: about 90 ms from a movement to its light on the screen, 50 of them in the camera. The smoothness adds to it, about 0.24 s with the usual value: an even movement that comes later looks better than an uneven one that comes in time. With the mouse the same setting makes the spring softer or firmer; the usual value is the one from version 1.0, and at 0 % the picture is where the pointer is.
 
-When a pause begins, the picture runs out within 0.8 s instead of stopping dead. Afterwards it waits where it stands until the camera has found the head.
+When a pause begins, the picture runs out within 0.8 s instead of stopping dead. Afterwards it waits where it stands until the camera has found the head. If the pause is there because other programs keep the computer busy and lasts longer than 5 s, the card on the desktop says so (`cards` in `app.rs`). To see it, start with `DEPTHPAPER_BUSY=0`.
 
 Windows moves programs without an active window to its efficient cores, where a face takes 22 ms instead of 10. So the program asks for the ordinary cores at the start (`economical` in `desktop.rs`), and late camera pictures are skipped.
 
@@ -103,7 +103,7 @@ The settings window (`options.rs`, opened from the menu of the icon) changes the
 - `shift`: how far the farthest things go along with the head, 0.2 by default, 1 = all the way;
 - `smooth`: how softly the picture moves, 0.5 by default, from 0 (not at all) to 1 (floats after the viewer);
 - `one_scene`: monitors with the same photo show one scene together, `false` by default;
-- `step_back`: pause while other programs keep the PC busy, `true` by default;
+- `step_back`: pause while other programs keep the PC busy, `true` by default; the menu of the icon has the same switch;
 - `camera_monitor`: the monitor with the camera, 1 = the main one, then from left to right; on a Mac also 0 = its own display, the default there;
 - `side_turn`: by how many degrees the monitors at the side are turned towards the viewer, 0 by default.
 

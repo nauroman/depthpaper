@@ -84,6 +84,18 @@ pub fn begin(taste: Taste, usual: Taste, monitors: usize) {
     update(|s| (s.taste, s.usual, s.monitors) = (taste, usual, monitors));
 }
 
+/// Whether the picture pauses while other programs keep the computer busy.
+pub fn pauses() -> bool {
+    NOW.lock().unwrap().taste.step_back
+}
+
+/// The same tick as in the window, chosen in the icon's menu.
+pub fn set_pauses(on: bool) {
+    update(|s| s.taste.step_back = on);
+    let taste = NOW.lock().unwrap().taste;
+    menu::send(Command::Taste(taste));
+}
+
 pub fn set_state(mouse: bool, preparing: bool, paused: bool) {
     update(|s| (s.mouse, s.preparing, s.paused) = (mouse, preparing, paused));
 }

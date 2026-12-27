@@ -1,5 +1,5 @@
 //! A small card on the desktop that tells how far the preparation of a photo is, one per monitor
-//! that waits for its picture. It lies in the wallpaper's layer, behind the icons, so it bothers
+//! that waits for its picture, or why the picture stands still. It lies in the wallpaper's layer, behind the icons, so it bothers
 //! nobody and is there as soon as the desktop is. It lives on the window thread.
 
 use std::cell::RefCell;
@@ -23,6 +23,8 @@ const HEIGHT: i32 = 92;
 const EDGE: i32 = 20;
 /// Above the taskbar.
 const LIFT: i32 = 48;
+/// Without the bar the text stands this much lower, in the middle.
+const LOWER: i32 = 12;
 
 const BACK: COLORREF = COLORREF(0x202020);
 const TEXT: COLORREF = COLORREF(0xFFFFFF);
@@ -184,11 +186,14 @@ unsafe fn paint(screen: HDC, c: &Card) {
             SelectObject(dc, before);
             let _ = DeleteObject(font.into());
         };
-        write(&c.note.title, 13, 15, FW_SEMIBOLD, TEXT);
-        write(&c.note.line, 38, 13, FW_NORMAL, FAINT);
-        let bar = RECT { left: px(EDGE), top: px(68), right: w - px(EDGE), bottom: px(72) };
-        fill(bar, GROOVE);
-        fill(RECT { right: bar.left + (bar.right - bar.left) * c.note.percent as i32 / 100, ..bar }, BAR);
+        let lower = if c.note.percent.is_none() { LOWER } else { 0 };
+        write(&c.note.title, 13 + lower, 15, FW_SEMIBOLD, TEXT);
+        write(&c.note.line, 38 + lower, 13, FW_NORMAL, FAINT);
+        if let Some(percent) = c.note.percent {
+            let bar = RECT { left: px(EDGE), top: px(68), right: w - px(EDGE), bottom: px(72) };
+            fill(bar, GROOVE);
+            fill(RECT { right: bar.left + (bar.right - bar.left) * percent as i32 / 100, ..bar }, BAR);
+        }
 
         let _ = BitBlt(screen, 0, 0, w, h, Some(dc), 0, 0, SRCCOPY);
         SelectObject(dc, old);
@@ -200,7 +205,8 @@ unsafe fn paint(screen: HDC, c: &Card) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::progress::Progress;
+    use crate::load::Busy;
+    use crate::progress::{Progress, paused};
     use std::time::Duration;
 
     /// To look at: `cargo test cards_on_the_desktop -- --ignored`.
@@ -214,6 +220,10 @@ mod tests {
             let p = Progress { percent: 20 + i, left: Some(200.0 - 4.0 * i as f32) };
             show(monitors.iter().map(|m| (*m, p.note())).collect());
             std::thread::sleep(Duration::from_millis(250));
+        }
+        for by in [Busy::Processor, Busy::Graphics] {
+            show(monitors.iter().map(|m| (*m, paused(by))).collect());
+            std::thread::sleep(Duration::from_secs(5));
         }
         show(vec![]);
         std::thread::sleep(Duration::from_millis(500));

@@ -297,6 +297,7 @@ impl Delegate {
         }
         add(4, say("I'm Sitting in the Centre Now", "Сейчас я сижу по центру"), !mouse && state == State::Camera, false);
         line();
+        add(6, say("Pause While the Mac Is Busy", "Пауза, когда компьютер загружен"), true, options::pauses());
         add(14, say("Settings\u{2026}", "Настройки\u{2026}"), true, false);
         add(7, say("Choose a Picture\u{2026}", "Выбрать фотографию\u{2026}"), true, false);
         add(8, say("Wallpaper Settings\u{2026}", "Настройки обоев\u{2026}"), true, false);
@@ -321,6 +322,7 @@ fn chosen(mtm: MainThreadMarker, id: isize) {
         2 => _ = send(Command::UseCamera(false)),
         3 => open_page(CAMERA_ACCESS),
         4 => _ = send(Command::Recenter),
+        6 => options::set_pauses(!options::pauses()),
         7 => choose_picture(mtm),
         8 => open_page(WALLPAPERS),
         9 => start_with_windows(!autostart::is_on()),

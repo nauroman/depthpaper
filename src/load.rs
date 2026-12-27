@@ -10,6 +10,19 @@ pub struct Load {
     pub graphics: f32,
 }
 
+/// What other programs keep busy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Busy {
+    Processor,
+    Graphics,
+}
+
+impl Load {
+    pub fn most(&self) -> Busy {
+        if self.graphics > self.processor { Busy::Graphics } else { Busy::Processor }
+    }
+}
+
 /// Share of the processor in percent, from the times at two moments: all, idle, this program.
 pub fn others(before: [u64; 3], now: [u64; 3]) -> f32 {
     let [all, idle, own] = [0, 1, 2].map(|i| now[i].saturating_sub(before[i]) as f32);
@@ -54,6 +67,8 @@ mod tests {
         // 10 of 100 idle, 60 of its own: others did 30.
         assert_eq!(others([500, 50, 7], [600, 60, 67]), 30.0);
         assert_eq!(others([500, 50, 7], [500, 50, 7]), 0.0);
+        assert_eq!(Load { processor: 96.0, graphics: 8.0 }.most(), Busy::Processor);
+        assert_eq!(Load { processor: 20.0, graphics: 97.0 }.most(), Busy::Graphics);
     }
 
     #[test]

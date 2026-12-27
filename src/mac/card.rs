@@ -1,5 +1,5 @@
 //! A small card on the desktop that tells how far the preparation of a photo is, one per monitor
-//! that waits for its picture. It lies above the desktop icons and below every other window, and
+//! that waits for its picture, or why the picture stands still. It lies above the desktop icons and below every other window, and
 //! clicks go through it. It lives on the main thread.
 
 use std::cell::RefCell;
@@ -26,6 +26,10 @@ const HEIGHT: f64 = 92.0;
 const EDGE: f64 = 20.0;
 /// Above the Dock.
 const LIFT: f64 = 40.0;
+/// Where the two lines stand, from the bottom, and how much lower without the bar.
+const TITLE: f64 = 58.0;
+const LINE: f64 = 37.0;
+const LOWER: f64 = 12.0;
 
 /// What each monitor should show.
 static WANTED: Mutex<Vec<(Monitor, Note)>> = Mutex::new(Vec::new());
@@ -131,8 +135,8 @@ impl Card {
             page.addSubview(&t);
             t
         };
-        let title = text(58.0, 20.0, &NSFont::systemFontOfSize_weight(14.0, unsafe { NSFontWeightSemibold }), &NSColor::labelColor());
-        let line = text(37.0, 18.0, &NSFont::systemFontOfSize(12.0), &NSColor::secondaryLabelColor());
+        let title = text(TITLE, 20.0, &NSFont::systemFontOfSize_weight(14.0, unsafe { NSFontWeightSemibold }), &NSColor::labelColor());
+        let line = text(LINE, 18.0, &NSFont::systemFontOfSize(12.0), &NSColor::secondaryLabelColor());
         let bar = NSProgressIndicator::initWithFrame(NSProgressIndicator::alloc(mtm), row(14.0, 14.0));
         bar.setStyle(NSProgressIndicatorStyle::Bar);
         bar.setIndeterminate(false);
@@ -145,6 +149,10 @@ impl Card {
     fn tell(&self, note: &Note) {
         self.title.setStringValue(&NSString::from_str(note.title));
         self.line.setStringValue(&NSString::from_str(&note.line));
-        self.bar.setDoubleValue(note.percent as f64);
+        self.bar.setHidden(note.percent.is_none());
+        self.bar.setDoubleValue(note.percent.unwrap_or(0) as f64);
+        let lower = if note.percent.is_none() { LOWER } else { 0.0 };
+        self.title.setFrameOrigin(CGPoint { x: EDGE, y: TITLE - lower });
+        self.line.setFrameOrigin(CGPoint { x: EDGE, y: LINE - lower });
     }
 }

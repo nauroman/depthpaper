@@ -14,7 +14,7 @@ use crate::camera::{self, Camera};
 use crate::card;
 use crate::desktop::{self, Command, Monitor, RECT, State, View};
 use crate::face::{FaceTracker, Locator};
-use crate::load::Strain;
+use crate::load::{Busy, Strain};
 use crate::meter::Meter;
 use crate::motion::{self, Clock, Following, Head, Motion, Sample, Tuning};
 use crate::nn;
@@ -315,6 +315,8 @@ struct Shared {
     paused: AtomicBool,
     /// Other programs keep the computer busy: the picture stands still and the camera is off.
     stepped_back: AtomicBool,
+    /// Because of what, and since when.
+    busy: Mutex<Option<(Busy, f64)>>,
     /// Whether it may do so, see `Settings::step_back`.
     step_back: AtomicBool,
     mouse: AtomicBool,
@@ -346,19 +348,20 @@ impl Shared {
         s.answered.load(Ordering::Relaxed) != s.ordered.load(Ordering::Relaxed)
     }
 
-    /// What the desktop tells while a photo is being prepared.
+    /// What the desktop tells while a photo is being prepared, or while the picture stands still
+    /// because other programs need the computer.
     fn cards(&self) -> Vec<(Monitor, Note)> {
         let (progress, coming) = (progress::now(), if nn::ready() { None } else { nn::percent() });
-        if progress.is_none() && coming.is_none() {
-            return vec![];
-        }
+        let busy = self.busy.lock().unwrap().filter(|(_, since)| self.now() - since > UNTOLD).map(|(by, _)| progress::paused(by));
         let building = self.building.lock().unwrap();
         let note = |s: &Side| match (progress, coming) {
-            (Some(p), _) if *s.job.lock().unwrap() == *building => p.note(),
-            (None, Some(percent)) => progress::downloading(percent),
-            _ => progress::next_in_line(),
+            _ if !self.waits(s) => busy.clone().filter(|_| s.ready.load(Ordering::Relaxed)),
+            (None, None) => None,
+            (Some(p), _) if *s.job.lock().unwrap() == *building => Some(p.note()),
+            (None, Some(percent)) => Some(progress::downloading(percent)),
+            _ => Some(progress::next_in_line()),
         };
-        self.sides.iter().filter(|s| self.waits(s)).map(|s| (s.monitor, note(s))).collect()
+        self.sides.iter().filter_map(|s| Some((s.monitor, note(s)?))).collect()
     }
 
     fn state(&self) -> State {
@@ -491,6 +494,9 @@ fn track(s: Arc<Shared>, set: Settings) -> Result<()> {
 
 /// Watches how busy other programs keep the computer. Has its own thread, because the first
 /// question to Windows takes a second.
+/// A pause as short as this is not worth a card on the desktop, in seconds.
+const UNTOLD: f64 = 5.0;
+
 fn watch_load(s: Arc<Shared>) {
     let mut meter = Meter::new();
     let mut strain = Strain::default();
@@ -501,6 +507,7 @@ fn watch_load(s: Arc<Shared>) {
         if !s.step_back.load(Ordering::Relaxed) || (s.paused.load(Ordering::Relaxed) && !back) {
             strain = Strain::default();
             s.stepped_back.store(false, Ordering::Relaxed);
+            *s.busy.lock().unwrap() = None;
             continue;
         }
         let load = meter.look();
@@ -508,6 +515,7 @@ fn watch_load(s: Arc<Shared>) {
             let what = if strain.on { "the computer is busy, paused" } else { "the computer is calm again" };
             eprintln!("{} {what}: other programs use {:.0} % of the processor, {:.0} % of the graphics card", desktop::time(), load.processor, load.graphics);
             s.stepped_back.store(strain.on, Ordering::Relaxed);
+            *s.busy.lock().unwrap() = strain.on.then(|| (load.most(), s.now()));
         }
     }
 }
@@ -920,6 +928,7 @@ pub fn run(o: RunOptions) -> Result<()> {
         // It may start while the computer is locked; the camera must not even blink then.
         paused: AtomicBool::new(!o.window && !o.demo && desktop::unseen().is_some()),
         stepped_back: AtomicBool::new(false),
+        busy: Mutex::new(None),
         step_back: AtomicBool::new(set.step_back && !o.demo && !o.window),
         mouse: AtomicBool::new(by_mouse || o.demo),
         camera_on: AtomicBool::new(false),

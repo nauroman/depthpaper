@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::load::Busy;
 use crate::words::say;
 
 /// The slow steps. The first two run side by side.
@@ -164,14 +165,14 @@ pub fn now() -> Option<Progress> {
 pub struct Note {
     pub title: &'static str,
     pub line: String,
-    /// For the bar.
-    pub percent: u8,
+    /// For the bar; without it there is none.
+    pub percent: Option<u8>,
 }
 
 impl Progress {
     pub fn note(&self) -> Note {
         let left = self.left.map_or(String::new(), |s| format!(" \u{b7} {}", time_left(s)));
-        Note { title: title(), line: format!("{} %{left}", self.percent), percent: self.percent }
+        Note { title: title(), line: format!("{} %{left}", self.percent), percent: Some(self.percent) }
     }
 }
 
@@ -184,13 +185,30 @@ pub fn downloading(percent: u8) -> Note {
     Note {
         title: say("DepthPaper is downloading its neural networks", "DepthPaper загружает нейросети"),
         line: format!("{percent} % \u{b7} {}", say("needed only once", "нужно только один раз")),
-        percent,
+        percent: Some(percent),
     }
 }
 
 /// For a monitor whose photo has to wait until another one is ready.
 pub fn next_in_line() -> Note {
-    Note { title: title(), line: say("This screen is next", "Этот экран следующий").into(), percent: 0 }
+    Note { title: title(), line: say("This screen is next", "Этот экран следующий").into(), percent: Some(0) }
+}
+
+/// The picture stands still, because other programs need the computer. Says where to change that.
+pub fn paused(by: Busy) -> Note {
+    Note {
+        title: match by {
+            Busy::Processor => say("DepthPaper is paused: the processor is busy", "DepthPaper на паузе: занят процессор"),
+            Busy::Graphics => say("DepthPaper is paused: the graphics card is busy", "DepthPaper на паузе: занята видеокарта"),
+        },
+        line: if cfg!(target_os = "macos") {
+            say("To turn this off: DepthPaper icon in the menu bar", "Отключить паузу: значок DepthPaper в строке меню")
+        } else {
+            say("To turn this off: DepthPaper icon by the clock", "Отключить паузу: значок DepthPaper у часов")
+        }
+        .into(),
+        percent: None,
+    }
 }
 
 fn time_left(seconds: f32) -> String {

@@ -421,7 +421,7 @@ unsafe fn menu(h: HWND) {
         };
         let ticked = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
         let (state, mouse) = (State::now(), MOUSE_MODE.load(Ordering::Relaxed));
-        let with_windows = crate::autostart::is_on();
+        let (with_windows, pauses) = (crate::autostart::is_on(), options::pauses());
 
         add(0, &format!("DepthPaper  \u{b7}  {}", state.text()), MF_GRAYED);
         line();
@@ -433,6 +433,7 @@ unsafe fn menu(h: HWND) {
         let centre = if mouse || state != State::Camera { MF_GRAYED } else { MENU_ITEM_FLAGS(0) };
         add(4, say("I'm Sitting in the Centre Now", "Сейчас я сижу по центру"), centre);
         line();
+        add(6, say("Pause While the PC Is Busy", "Пауза, когда компьютер загружен"), ticked(pauses));
         add(5, say("Settings\u{2026}", "Настройки\u{2026}"), MENU_ITEM_FLAGS(0));
         add(7, say("Change Wallpaper\u{2026}", "Сменить обои\u{2026}"), MENU_ITEM_FLAGS(0));
         line();
@@ -454,6 +455,7 @@ unsafe fn menu(h: HWND) {
             3 => open_page(CAMERA_ACCESS),
             4 => send(Command::Recenter),
             5 => options::open(),
+            6 => options::set_pauses(!pauses),
             7 => open_page(WALLPAPERS),
             8 => start_with_windows(!with_windows),
             9 => open_page(PRIVACY),

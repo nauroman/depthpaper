@@ -84,6 +84,30 @@ drawn "$out/desktop-2.png" 40
 # At least ten pictures a second.
 grep -Eq '^monitor 1: frames drawn: [0-9]{3,},' "$out/run.txt"
 
+echo '== pause while other programs are busy: any load is too much here'
+DEPTHPAPER_BUSY=0 "$engine" run --photo "$photo" --seconds 40 > "$out/paused.txt" 2>&1 &
+shown=$!
+sleep 20
+screencapture -x "$out/paused.png" || true
+perl -e 'alarm 12; exec @ARGV' osascript - > "$out/paused-switch.txt" 2>&1 <<'AS' || echo 'the menu was not opened'
+tell application "System Events" to tell process "DepthPaper"
+  set icon to menu bar item 1 of last menu bar
+  click icon
+  delay 1
+  set switch to first menu item of menu 1 of icon whose name starts with "Pause While"
+  set mark to value of attribute "AXMenuItemMarkChar" of switch
+  click switch
+  return "the tick before: " & mark
+end tell
+AS
+sleep 3
+screencapture -x "$out/paused-off.png" || true
+cat "$out/paused-switch.txt"; grep step_back "$support/settings.json" || true
+"$engine" stop || true
+wait "$shown" || true
+cat "$out/paused.txt"
+grep -q 'the computer is busy, paused' "$out/paused.txt"
+
 echo '== settings window'
 # To look at: macOS decides whether a script may click here, so this part never fails the test.
 "$engine" run --demo --photo "$photo" --seconds 45 > "$out/settings.txt" 2>&1 &
