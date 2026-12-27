@@ -134,8 +134,15 @@ cat > "$stage/feed/appcast.xml" <<XML
 </rss>
 XML
 sign_update --disable-signing-warning "$stage/feed/appcast.xml" >/dev/null
-python3 -u -m http.server "$port" --bind 127.0.0.1 --directory "$stage/feed" > "$out/requests.txt" 2>&1 &
+python3 -u -m http.server "$port" --bind 127.0.0.1 --directory "$stage/feed" >> "$out/requests.txt" 2>&1 &
 server=$!
+# DepthPaper asks within its first second and then not again for a day.
+for ((i=0; i<100; i++)); do
+  curl -fs -o /dev/null "http://127.0.0.1:$port/appcast.xml" && break
+  sleep 0.2
+done
+curl -fsS -A test -o /dev/null "http://127.0.0.1:$port/DepthPaper.zip"
+: > "$out/requests.txt"
 
 if [[ -z $own ]]; then
   # With the answer about the camera given, it starts without a question. It cannot download the
@@ -159,8 +166,15 @@ done
 test -n "$old"
 echo "version $(info "$app" CFBundleShortVersionString) runs as process $old"
 
-# Sparkle looks at once; then DepthPaper waits until nobody has used the Mac for five minutes.
 began=$SECONDS
+for file in appcast.xml DepthPaper.zip; do
+  for ((i=0; i<60; i++)); do
+    grep -aq "GET /$file" "$out/requests.txt" && break
+    sleep 1
+  done
+  grep -a "GET /$file" "$out/requests.txt"
+done
+# Now it is there, and DepthPaper waits until nobody has used the Mac for five minutes.
 new=
 while ((SECONDS - began < 900)); do
   if [[ $(info "$app" CFBundleShortVersionString || true) == "$version" ]]; then
@@ -172,8 +186,6 @@ done
 test -n "$new"
 test "$new" != "$old"
 echo "version $version runs as process $new after $((SECONDS - began)) seconds"
-grep -q 'GET /appcast.xml' "$out/requests.txt"
-grep -q 'GET /DepthPaper.zip' "$out/requests.txt"
 test "$(info "$app" CFBundleVersion)" = "$build"
 codesign --verify --strict --deep "$app"
 test "$(stat -f %u "$app")" = "$(id -u)"
