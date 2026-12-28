@@ -93,6 +93,12 @@ fn threads() -> usize {
 
 const N: usize = 256;
 const D: usize = 640;
+/// So many numbers at the start of the picture for the face search are always the same. On a Mac
+/// with an M4 or newer, ONNX Runtime 1.24.3 keeps a table of 7 MB for every picture it has not seen
+/// before, for ever, and tells pictures apart by just these numbers (`LhsPackImageDataSme` in its
+/// convolve_kleidiai.cpp; the switch `mlas.disable_kleidiai` came later). They are the blue of a
+/// few points in the upper left corner. The network for the landmarks has no such layer.
+const SAME: usize = 16;
 
 /// Points that stay in place on the skull when a face blinks, talks or looks around:
 /// forehead, temples, cheekbones and nose.
@@ -281,6 +287,7 @@ impl FaceTracker {
                 }
             }
         }
+        d[..SAME].fill(0.0);
         let out = self.detect.run(ort::inputs![TensorRef::from_array_view(&self.big)?])?;
         let mut best: Option<(f32, Roi)> = None;
         for s in [8usize, 16, 32] {
@@ -454,6 +461,39 @@ mod tests {
     }
 
     /// Camera picture of a portrait placed at a known position and size, with sensor noise.
+    /// Bytes of memory this process holds.
+    #[cfg(target_os = "macos")]
+    fn memory() -> u64 {
+        unsafe {
+            let mut u: libc::rusage_info_v2 = std::mem::zeroed();
+            assert_eq!(libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V2, (&raw mut u).cast()), 0);
+            u.ri_phys_footprint
+        }
+    }
+
+    /// Says something only on a Mac with an M4 or newer, see `SAME`; GitHub's Macs are older.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn looking_for_a_face_keeps_no_memory() {
+        let mut t = FaceTracker::new().unwrap();
+        let uv = vec![128u8; 1280 * 360];
+        let mut look = |n: std::ops::Range<usize>| {
+            for i in n {
+                // As with a real camera, no picture is like another one.
+                let y: Vec<u8> = (0..1280 * 720).map(|p| 60 + ((p * 7 + i * 13) % 61) as u8).collect();
+                let f = Frame { w: 1280, h: 720, stride: 1280, y: &y, uv: &uv, age: None };
+                t.find(&f).unwrap();
+            }
+        };
+        look(0..10);
+        let before = memory();
+        look(10..70);
+        let more = memory().saturating_sub(before) / 1_000_000;
+        println!("60 pictures: {more} MB more");
+        // It was 440 MB.
+        assert!(more < 100, "{more} MB more after 60 pictures");
+    }
+
     fn picture(im: &image::RgbImage, x: f32, y: f32, scale: f32, noise: f32, seed: u64) -> (Vec<u8>, Vec<u8>) {
         let (w, h) = (1920usize, 1080usize);
         let src = crate::img::Rgb::from_image(im);
