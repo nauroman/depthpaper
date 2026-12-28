@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+# Start the installed app in the active desktop session. There is none in an offline
+# installation and on a Mac at the login window.
+[[ "$3" == / ]] || exit 0
+account=$(/usr/bin/stat -f '%Su' /dev/console)
+case "$account" in ''|root|loginwindow|_*) exit 0 ;; esac
+uid=$(/usr/bin/id -u "$account")
+# Installer leaves the app to root, and then Sparkle asks for an administrator password for every
+# update instead of installing it in the background. Give the app to the person who installs it, as
+# if they had dragged it into Applications. A standard account can't write to Applications, so
+# there the password stays and so does root. -h: never follow a link out of the app.
+case " $(/usr/bin/id -Gn "$account") " in *' admin '*)
+  /usr/sbin/chown -Rh "$uid:$(/usr/bin/id -g "$account")" "/Applications/DepthPaper.app" ||
+    echo 'Updates of DepthPaper will ask for an administrator password.' >&2 ;;
+esac
+/bin/launchctl print "gui/$uid" >/dev/null 2>&1 || exit 0
+if ! /bin/launchctl asuser "$uid" /usr/bin/sudo -H -u "#$uid" /usr/bin/open "/Applications/DepthPaper.app"; then
+  echo 'DepthPaper is installed. Open it from Applications.' >&2
+fi

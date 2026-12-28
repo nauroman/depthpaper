@@ -15,9 +15,11 @@ use ndarray::Array4;
 use ort::session::Session;
 use ort::value::TensorRef;
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::img::{Plane, Rgb};
 use crate::nn;
+use crate::progress::{self, Step};
 
 const DEPTH_MODEL: &str = "da-v3-mono-large_fp16_opset21_optimized.onnx";
 const LAMA_MODEL: &str = "lama_fp32.onnx";
@@ -29,7 +31,7 @@ pub const SCENE_VERSION: u32 = 7;
 /// Nearness jump that counts as an object edge.
 const EDGE: f32 = 0.045;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildOptions {
     pub screen_w: usize,
     pub screen_h: usize,
@@ -42,7 +44,7 @@ pub struct BuildOptions {
 }
 
 /// Which network paints the parts that the photo does not show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Painter {
     /// Best quality, runs on the CPU only.
     Lama,
@@ -54,13 +56,18 @@ pub enum Painter {
 
 impl BuildOptions {
     pub fn for_screen(w: usize, h: usize) -> Self {
+        Self::for_screens(w, h, w)
+    }
+
+    /// Several screens that show one scene together; `one`: width of a single one.
+    pub fn for_screens(w: usize, h: usize, one: usize) -> Self {
         let m = |v: f32| (v / 8.0).round() as usize * 8;
         Self {
             screen_w: w,
             screen_h: h,
-            margin_x: m(w as f32 * 0.067),
-            margin_y: m(w as f32 * 0.05),
-            reach: m(w as f32 * 0.07),
+            margin_x: m(one as f32 * 0.067),
+            margin_y: m(one as f32 * 0.05),
+            reach: m(one as f32 * 0.07),
             painter: Painter::Lama,
         }
     }
@@ -87,10 +94,19 @@ impl Clock {
     }
 }
 
+/// A Mac reads its own wallpapers, which are often HEIC, with its own means.
+#[cfg(target_os = "macos")]
+use crate::photo::read;
+
+#[cfg(not(target_os = "macos"))]
+fn read(photo: &Path) -> Result<image::RgbImage> {
+    Ok(image::open(photo)?.to_rgb8())
+}
+
 pub fn build(photo: &Path, o: BuildOptions, debug: Option<&Path>) -> Result<Scene> {
     let started = Instant::now();
     let mut t = Clock(started);
-    let im = image::open(photo).with_context(|| format!("cannot read {}", photo.display()))?.to_rgb8();
+    let im = read(photo).with_context(|| format!("cannot read {}", photo.display()))?;
     let src = Rgb::from_image(&im);
     let (canvas, outside, known) = place(&src, &o);
     t.lap("load photo");
@@ -103,8 +119,9 @@ pub fn build(photo: &Path, o: BuildOptions, debug: Option<&Path>) -> Result<Scen
             t.lap("load inpainting model");
             let front = if outside.d.par_iter().any(|v| *v > 0.5) {
                 // Far from the photo only a soft continuation is needed: a quarter of the size is enough.
-                inpaint(&mut brushes, &canvas, &outside, 4)?
+                inpaint(&mut brushes, &canvas, &outside, 4, Step::Border)?
             } else {
+                progress::plan_tiles(Step::Border, 0);
                 canvas.clone()
             };
             t.lap("extend photo past the screen border");
@@ -149,7 +166,7 @@ pub fn build(photo: &Path, o: BuildOptions, debug: Option<&Path>) -> Result<Scen
         .zip(&grow, |a, b| a * b)
         .blur(0.8)
         .zip(&glow, f32::max);
-    let back = inpaint(&mut brushes, &front, &grow, 2)?;
+    let back = inpaint(&mut brushes, &front, &grow, 2, Step::Hidden)?;
     t.lap("paint hidden background");
 
     if let Some(dir) = debug {
@@ -225,6 +242,7 @@ fn run_depth(s: &mut Session, im: &Rgb, rect: [f32; 4]) -> Result<Plane> {
     ensure!(data.len() == DS * DS, "unexpected depth output {shape:?}");
     let d: Vec<f32> = data.iter().map(|v| v.to_f32()).collect();
     ensure!(d.iter().all(|v| v.is_finite()), "depth output contains invalid values");
+    progress::done(Step::Depth);
     Ok(Plane { w: DS, h: DS, d })
 }
 
@@ -235,14 +253,17 @@ fn depth(s: &mut Session, device: nn::Device, im: &Rgb, known: [usize; 4]) -> Re
     let [kx, ky, kw, kh] = known;
     let (w, h) = (kw / 2, kh / 2);
     let (ox, oy) = (kx as f32, ky as f32);
-    let whole = run_depth(s, im, [ox, oy, kw as f32, kh as f32])?.resize(w, h);
-
     // Close-ups: first quarters of the picture, then sixteenths near full resolution. The
     // latter see too little to judge distances but show thin things such as poles. A processor
     // would need many minutes for them.
     let steps = [(2, 0.55f32, 0.02), (4, 0.3, 0.008)];
-    let mut inner = whole;
-    for (n, part, sigma) in steps.into_iter().take(if device == nn::Device::Gpu { 2 } else { 1 }) {
+    // The variable is for tests that need a scene quickly and no fine depth.
+    let given = std::env::var("DEPTHPAPER_CLOSE_UPS").ok().and_then(|v| v.parse().ok());
+    let usual = if device == nn::Device::Gpu { 2 } else { 1 };
+    let steps = &steps[..given.unwrap_or(usual).min(steps.len())];
+    progress::plan_depth(1 + steps.iter().map(|s| s.0 * s.0).sum::<usize>(), device == nn::Device::Gpu);
+    let mut inner = run_depth(s, im, [ox, oy, kw as f32, kh as f32])?.resize(w, h);
+    for &(n, part, sigma) in steps {
         inner = closer(s, im, &inner, [ox, oy], n, part, w as f32 * sigma)?;
     }
 
@@ -666,8 +687,11 @@ impl Brush {
             return Ok(vec![]);
         }
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let n = if painter == Painter::Lama { (threads / 8).clamp(1, 3) } else { 1 };
-        let device = nn::Device::Cpu((threads / 4).clamp(2, 8));
+        let copies = if painter == Painter::Lama { (threads / 8).clamp(1, 3) } else { 1 };
+        // A Mac has no threads to spare for: its fast cores do the painting, each with one.
+        #[cfg(target_os = "macos")]
+        let threads = crate::desktop::fast_cores() * 4 / copies;
+        let (n, device) = (copies, nn::Device::Cpu((threads / 4).clamp(2, 8)));
         std::thread::scope(|s| {
             let jobs: Vec<_> = (0..n).map(|_| s.spawn(move || Self::open(painter, device))).collect();
             jobs.into_iter().map(|j| j.join().expect("model loading thread")).collect()
@@ -734,8 +758,9 @@ fn fitting(w: usize, h: usize, shrink: usize) -> Option<usize> {
 /// Fills the masked area. Works at reduced resolution in overlapping tiles. Tiles that
 /// do not touch each other are painted in parallel; every later tile sees what earlier
 /// ones have painted, so the fill stays consistent.
-fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Result<Rgb> {
+fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize, step: Step) -> Result<Rgb> {
     if brushes.is_empty() {
+        progress::plan_tiles(step, 0);
         return Ok(im.clone());
     }
     let hard_edge = shrink > 2;
@@ -751,16 +776,20 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Resu
         (0..count).map(|i| if count == 1 { 0 } else { i * (n - LS) / (count - 1) }).collect()
     };
     let (xs, ys) = (stops(w), stops(h));
-
     // Four rounds in a checkerboard; within a round tiles never overlap by more than
     // the discarded border.
     let mut rounds: Vec<Vec<(usize, usize)>> = vec![vec![]; 4];
     for (j, y) in ys.iter().enumerate() {
         for (i, x) in xs.iter().enumerate() {
-            rounds[(j % 2) * 2 + i % 2].push((*x, *y));
+            // Those without a hole need nothing.
+            if (*y..*y + LS).any(|row| todo[row * w + x..][..LS].contains(&true)) {
+                rounds[(j % 2) * 2 + i % 2].push((*x, *y));
+            }
         }
     }
+    progress::plan_tiles(step, rounds.iter().map(Vec::len).sum());
     for round in rounds {
+        let tiles = round.len();
         let jobs: Vec<_> = round
             .into_iter()
             .filter_map(|(x0, y0)| {
@@ -774,6 +803,8 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Resu
                 gap.contains(&true).then_some((x0, y0, tile, gap))
             })
             .collect();
+        // Earlier rounds have filled the others.
+        progress::skip(step, tiles - jobs.len());
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::thread::scope(|s| -> Result<Vec<_>> {
             let workers: Vec<_> = brushes
@@ -786,6 +817,7 @@ fn inpaint(brushes: &mut [Brush], im: &Rgb, mask: &Plane, shrink: usize) -> Resu
                             let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let Some((_, _, tile, gap)) = jobs.get(i) else { return Ok(out) };
                             out.push((i, b.paint(tile, gap)?));
+                            progress::done(step);
                         }
                     })
                 })

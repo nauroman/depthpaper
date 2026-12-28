@@ -17,12 +17,13 @@ def check(label, value, limit):
     print(f"{'ok  ' if ok else 'FAIL'} {label:28} {len(value):5}/{limit}")
 
 
-for short, long, features, terms in (
-    ("Short description", "Description", "Product features", "Search terms"),
-    ("Краткое описание", "Описание", "Функции продукта", "Ключевые слова"),
+for short, long, new, features, terms in (
+    ("Short description", "Description", "What's new in this version", "Product features", "Search terms"),
+    ("Краткое описание", "Описание", "Что нового в этой версии", "Функции продукта", "Ключевые слова"),
 ):
     check(short, field(short), 270)
     check(long, field(long), 10000)
+    check(new, field(new), 1500)
     lines = [l[2:] for l in field(features).splitlines() if l.startswith("- ")]
     check(features, "x" * len(lines), 20)
     for l in lines:
